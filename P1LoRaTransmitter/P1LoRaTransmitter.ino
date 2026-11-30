@@ -3,6 +3,7 @@
 // ESP32, as in the ESPHome project, so no extra parts), checks the CRC, and sends the latest
 // valid reading through the DX-LR22 every TX_PERIOD_MS. WiFi and Bluetooth stay off.
 #include <Arduino.h>
+#include <stdarg.h>
 #include <WiFi.h>
 
 #include "config.h"
@@ -11,7 +12,19 @@
 #include "p1_packet.h"
 #include "p1_telegram.h"
 
-static LR22SerialPort lr22Port(Serial1, Serial);
+static void logMessage(const char *level, const char *format, ...) {
+  char message[220];
+  va_list args;
+  va_start(args, format);
+  vsnprintf(message, sizeof(message), format, args);
+  va_end(args);
+  Serial.printf("[%10lu ms] [TX] %-4s %s\n", (unsigned long)millis(), level, message);
+}
+
+#define LOG_INFO(...) logMessage("INFO", __VA_ARGS__)
+#define LOG_WARN(...) logMessage("WARN", __VA_ARGS__)
+
+static LR22SerialPort lr22Port(Serial1, Serial, "TX");
 static LR22 lr22(lr22Port);
 static const LR22Setting LR22_SETTINGS[] = {LR22_COMMON_SETTINGS, {"DRSSI", "0", false}};
 
@@ -24,11 +37,13 @@ static uint32_t lastTxMs = 0;
 static uint32_t lastStatusMs = 0;
 static uint32_t lastCrcErrors = 0;
 static uint16_t seq = 0;
+static uint8_t consecutiveTxFailures = 0;
+static bool radioRecoveryAttempted = false;
 
-static void sendPacket(const P1Reading &reading) {
+static bool sendPacket(const P1Reading &reading) {
   P1Packet packet;
   packet.networkId = NETWORK_ID;
-  packet.seq = ++seq;
+  packet.seq = seq + 1;
   packet.crcErrors = (uint16_t)parser.crcErrors();
   packet.reading = reading;
 
@@ -36,8 +51,28 @@ static void sendPacket(const P1Reading &reading) {
   p1PacketEncode(packet, buf);
   lastTxMs = millis();
   const bool ok = lr22.send(buf, sizeof(buf));
-  Serial.printf("TX seq=%u %s%s\n", seq, reading.present ? "data" : "status (no P1 data)",
-                ok ? "" : " FAILED: LR22 busy");
+  if (ok) {
+    seq = packet.seq;
+    consecutiveTxFailures = 0;
+    radioRecoveryAttempted = false;
+    LOG_INFO("TX seq=%u %s", seq, reading.present ? "data" : "status (no P1 data)");
+    return true;
+  }
+
+  LOG_WARN("TX seq=%u failed: LR22 busy or UART write incomplete", packet.seq);
+  if (consecutiveTxFailures < 255) consecutiveTxFailures++;
+  if (consecutiveTxFailures >= 3 && !radioRecoveryAttempted) {
+    radioRecoveryAttempted = true;
+    LOG_WARN("Radio recovery: reconfiguring LR22 after 3 send failures");
+    const bool recovered = lr22.configure(LR22_SETTINGS,
+                                          sizeof(LR22_SETTINGS) / sizeof(LR22_SETTINGS[0]));
+    if (recovered) {
+      LOG_INFO("Radio recovery: LR22 answered");
+    } else {
+      LOG_WARN("Radio recovery: LR22 did not answer");
+    }
+  }
+  return false;
 }
 
 #if TEST_MODE
@@ -73,13 +108,13 @@ void setup() {
   Serial2.setRxBufferSize(2048);
   Serial2.begin(P1_BAUD, SERIAL_8N1, PIN_P1_RX, -1, true);
 
-  Serial.printf("\nLoRa P1 transmitter (DX-LR22), network 0x%04X\n", NETWORK_ID);
+  LOG_INFO("LoRa P1 transmitter (DX-LR22), network 0x%04X", NETWORK_ID);
   lr22Port.begin();
   delay(500);  // module start-up
   if (lr22.configure(LR22_SETTINGS, sizeof(LR22_SETTINGS) / sizeof(LR22_SETTINGS[0]))) {
-    Serial.printf("LR22 ready (%u setting(s) changed)\n", lr22.changedCount());
+    LOG_INFO("LR22 ready (%u setting(s) changed)", lr22.changedCount());
   } else {
-    Serial.println("LR22 not answering; sending anyway with its current settings");
+    LOG_WARN("LR22 not answering; sending anyway with its current settings");
   }
   while (Serial1.available()) Serial1.read();
 }
@@ -89,8 +124,8 @@ void loop() {
   while (Serial1.available()) Serial1.read();
   if (millis() - lastTxMs >= TX_PERIOD_MS || lastTxMs == 0) {
     const P1Reading mock = mockReading(seq);
-    Serial.printf("TEST MODE: mock P=%luW T1=%luWh\n", (unsigned long)mock.value[F_POWER],
-                  (unsigned long)mock.value[F_ENERGY_T1]);
+    LOG_INFO("TEST MODE: mock P=%luW T1=%luWh", (unsigned long)mock.value[F_POWER],
+             (unsigned long)mock.value[F_ENERGY_T1]);
     sendPacket(mock);
   }
   delay(1);
@@ -101,15 +136,15 @@ void loop() {
       latest = parser.reading();
       latestMs = millis();
       latestTelegram = parser.telegramsOk();
-      Serial.printf("P1 ok #%lu fields=0x%05lX P=%luW T1=%luWh\n",
-                    (unsigned long)latestTelegram, (unsigned long)latest.present,
-                    (unsigned long)latest.value[F_POWER],
-                    (unsigned long)latest.value[F_ENERGY_T1]);
+      LOG_INFO("P1 ok #%lu fields=0x%05lX P=%luW T1=%luWh",
+               (unsigned long)latestTelegram, (unsigned long)latest.present,
+               (unsigned long)latest.value[F_POWER],
+               (unsigned long)latest.value[F_ENERGY_T1]);
     }
   }
   if (parser.crcErrors() != lastCrcErrors) {
     lastCrcErrors = parser.crcErrors();
-    Serial.printf("P1 telegram dropped: bad CRC (total %lu)\n", (unsigned long)lastCrcErrors);
+    LOG_WARN("P1 telegram dropped: bad CRC (total %lu)", (unsigned long)lastCrcErrors);
   }
 
   // Nothing is expected from the receiver; discard anything the module outputs.
@@ -122,10 +157,8 @@ void loop() {
   }
   const bool fresh = latestTelegram != 0 && now - latestMs < P1_STALE_MS;
   if (fresh && latestTelegram != sentTelegram) {
-    sentTelegram = latestTelegram;
-    sendPacket(latest);
+    if (sendPacket(latest)) sentTelegram = latestTelegram;
   } else if (!fresh && (lastStatusMs == 0 || now - lastStatusMs >= STATUS_PERIOD_MS)) {
-    lastStatusMs = now;
-    sendPacket(P1Reading());  // alive, but no P1 data
+    if (sendPacket(P1Reading())) lastStatusMs = now;  // alive, but no P1 data
   }
 }

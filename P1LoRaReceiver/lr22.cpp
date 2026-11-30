@@ -157,8 +157,7 @@ bool LR22::configure(const LR22Setting *settings, size_t count) {
 
 bool LR22::send(const uint8_t *data, size_t length) {
   if (!waitIdle(500)) return false;
-  port_.write(data, length);
-  return true;
+  return port_.write(data, length) == length;
 }
 
 bool LR22::pollFrame(uint8_t *out, size_t outSize, size_t &length) {

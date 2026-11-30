@@ -46,7 +46,7 @@ new unique IDs, so while the old ones are still registered, Home Assistant names
   network ID, so several transmitter/receiver pairs can share a channel.
 - **Sets up the modem by itself.** At every boot, each ESP32 puts its DX-LR22 into AT mode,
   reads every setting and changes only the ones that differ from `config.h`.
-- **Home Assistant MQTT discovery.** 22 sensors plus a `LoRa link` connectivity sensor, with
+- **Home Assistant MQTT discovery.** 24 sensors plus a `LoRa link` connectivity sensor, with
   retained states. Discovery is sent again when Home Assistant restarts.
 - **Availability tracking:**
   - Meter entities become unavailable when no meter data arrives for 20 s.
@@ -56,7 +56,8 @@ new unique IDs, so while the old ones are still registered, Home Assistant names
   60 s, so you can tell "meter silent" apart from "radio link down".
 - **Test mode.** The transmitter can send changing mock readings, so you can test the radio
   link and Home Assistant without a meter.
-- **OTA updates.** The receiver supports Arduino OTA, with an optional password.
+- **OTA updates.** The receiver supports Arduino OTA, protected by the admin password set during
+  first-time setup.
 
 ## How it works
 
@@ -168,8 +169,6 @@ The firmware is two Arduino sketches. There is no PlatformIO project and no preb
 1. Pick a `NETWORK_ID`, LoRa channel and air rate, and set them **the same** in
    `P1LoRaTransmitter/config.h` and `P1LoRaReceiver/config.h`. Each sketch has its own copy of
    `config.h`. See [Configuration](#configuration).
-2. Fill in `P1LoRaReceiver/secrets.h` (WiFi, MQTT, OTA). Don't commit it with real values;
-   see [Security notes](#security-notes).
 
 ### 2. Flash the transmitter
 
@@ -193,8 +192,21 @@ arduino-cli compile --fqbn esp32:esp32:esp32 P1LoRaReceiver
 arduino-cli upload  --fqbn esp32:esp32:esp32 -p /dev/ttyUSB0 P1LoRaReceiver
 ```
 
-Later updates can be sent over WiFi with Arduino OTA, using `OTA_HOSTNAME` and
-`OTA_PASSWORD`.
+On first boot, open the receiver's serial monitor at 115200 baud and note the one-time setup
+key in its log. Connect your phone or computer to the receiver's WPA2 `Zat-Setup` Wi-Fi using
+that key. A captive page should open; if it does not, browse to `http://192.168.4.1/`. Choose
+one of the detected 2.4 GHz Wi-Fi networks (or enter a hidden SSID), enter the MQTT broker
+settings and choose an admin password of at least 8 characters. The receiver saves these
+settings in ESP32 NVS, restarts, and joins your Wi-Fi.
+The setup network and its key are disabled after provisioning. Connect to your normal Wi-Fi
+and find the receiver IP in the serial log or your router's client list.
+
+Later firmware updates can be sent over Wi-Fi with Arduino OTA. The receiver also serves its
+settings page at `http://<receiver-ip>/`; sign in as `admin` with the password chosen during
+setup. To change Wi-Fi or MQTT settings, hold the receiver board's BOOT button for 5 seconds
+while it is running. This clears its saved network settings and restarts the local setup portal.
+The page reports Wi-Fi/MQTT/LoRa status and stores runtime settings in ESP32 NVS, so they
+survive reboots. Access is limited to the receiver's IP subnet.
 
 ### 4. Check the serial logs
 
@@ -202,25 +214,28 @@ Both boards log at 115200 baud (`LOG_BAUD`). On a working setup you will see lin
 
 ```text
 # transmitter
-LR22 ready (0 setting(s) changed)
-P1 ok #12 fields=0x3FFFF P=1234W T1=12345678Wh
-TX seq=13 data
+[       510 ms] [TX] INFO LoRa P1 transmitter (DX-LR22), network 0xA101
+[      1240 ms] [TX/LR22] INFO LR22: CHANNEL=41 ok
+[      1760 ms] [TX] INFO P1 ok #12 fields=0x3FFFF P=1234W T1=12345678Wh
+[      5012 ms] [TX] INFO TX seq=13 data
 
 # receiver
-WiFi connected, IP ...
-MQTT connecting... ok
-MQTT discovery published
-RX seq=13 fields=0x3FFFF RSSI=-62 received=13 lost=0
+[      2030 ms] [RX] INFO Wi-Fi connected IP=192.168.1.40 RSSI=-58 dBm
+[      2040 ms] [RX] INFO MQTT connect attempt #1 to 192.168.1.10:1883 (WiFi RSSI -58 dBm)
+[      2090 ms] [RX] INFO MQTT connected in 50 ms
+[      2095 ms] [RX] INFO MQTT discovery published (25 entities)
+[      5010 ms] [RX] INFO RX seq=13 fields=0x3FFFF RSSI=-62 received=13 lost=0
 ```
 
 ## Configuration
 
-All settings are compile-time `#define`s. Five of them can also be overridden with a build
+Radio, pin, and protocol settings are compile-time `#define`s. Five of them can also be overridden with a build
 flag instead of editing `config.h`: `LR22_LEVEL`, `LR22_CHANNEL`, `LR22_POWER_DBM`,
 `NETWORK_ID` and `TEST_MODE` (transmitter only), for example `-DNETWORK_ID=0xA102`. The
 `LR22_*` values are C strings (`"3"`), so a flag must keep the quotes, e.g. `-DLR22_LEVEL=\"2\"`.
-Each sketch is built separately, so pass the same pairing flags to both builds. All other
-settings (pins, timing, MQTT, `secrets.h`) must be changed in the files.
+Each sketch is built separately, so pass the same pairing flags to both builds. Other settings
+such as pins and timing remain in the files. Receiver network recovery settings can also be
+changed from its local settings page without reflashing.
 
 ### Radio and pairing (`config.h`, both sketches)
 
@@ -282,18 +297,28 @@ status packets while the meter is silent.
 | `HA_DISCOVERY_PREFIX` | `"homeassistant"` | Home Assistant discovery prefix |
 | `HA_DEVICE_NAME` | `"Electricity meter"` | Device name; entity IDs become `sensor.electricity_meter_*` |
 
-### Credentials (`secrets.h`, receiver)
+### Receiver runtime settings (local Web UI)
 
-| Define | Default | Description |
-|--------|---------|-------------|
-| `WIFI_SSID` | `""` | WiFi network (2.4 GHz) |
-| `WIFI_PASSWORD` | `""` | WiFi password |
-| `MQTT_HOST` | `""` | Broker host name or IP |
-| `MQTT_PORT` | `1883` | Broker port (plain TCP; TLS is not supported) |
-| `MQTT_USER` | `""` | Broker user name; set it to `nullptr` if the broker allows anonymous clients |
-| `MQTT_PASS` | `""` | Broker password |
-| `OTA_HOSTNAME` | `""` | Hostname for WiFi and Arduino OTA. Set a value, e.g. `p1lora-receiver`. |
-| `OTA_PASSWORD` | `""` | OTA password; `""` means no password |
+| Setting | Default | Range / behavior |
+|---------|---------|------------------|
+| MQTT reply timeout | 5 s | 3–15 s; bounds how long the MQTT client waits for a broker response |
+| MQTT retry interval | 5 s | 3–60 s between connection attempts |
+| Restart after MQTT outage | 600 s | 0 disables; one receiver restart while WiFi is up and MQTT stays down; the guard clears after MQTT reconnects |
+| Restart after WiFi outage | 600 s | 0 disables; one receiver restart during an extended WiFi outage; the guard clears after WiFi reconnects |
+| Reconfigure LR22 after no packets | 300 s | 0 disables; runs once after a previously working LoRa link goes quiet. The receiver restarts only if the LR22 does not answer, and only once until a packet arrives again. |
+| Disable WiFi power save | Off | When enabled, WiFi modem sleep is disabled; this can improve a weak link at the cost of more power |
+
+Automatic restart guards are persisted in NVS to avoid reboot loops during a prolonged outage.
+All time settings are validated by the device and stored in NVS when saved.
+
+### Receiver onboarding (stored on device)
+
+The first-boot `Zat-Setup` portal collects the Wi-Fi SSID/password, MQTT host/port and optional
+MQTT username/password, plus the admin password used for the Web UI and OTA. They are stored
+in ESP32 NVS and are not compiled into the firmware. To reopen onboarding later, hold the
+receiver's BOOT button for 5 seconds while it is running; this erases the stored network and
+MQTT settings, and you must enter them again. The setup key is a temporary credential printed
+to serial and becomes invalid when provisioning finishes or the device restarts.
 
 ## Home Assistant and MQTT
 
@@ -308,11 +333,14 @@ Assistant gets the last values after a restart.
 | `p1lora/a101/bridge` | `online` / `offline` | Receiver connected to MQTT (`offline` is the Last Will) |
 | `p1lora/a101/meter` | `online` / `offline` | Meter data received in the last `METER_TIMEOUT_MS` |
 | `p1lora/a101/link` | `ON` / `OFF` | Any packet received in the last `LINK_TIMEOUT_MS` |
+| `p1lora/a101/wifi_rssi` | dBm integer | Receiver WiFi signal strength, updated every 30 s and after MQTT reconnect |
+| `p1lora/a101/ip_address` | IPv4 string | Receiver's current IP, updated every 30 s and after MQTT reconnect |
 | `p1lora/a101/<key>` | number | One topic per entity below |
 
 Discovery configs go to `homeassistant/sensor/p1lora_a101/<key>/config` and
 `homeassistant/binary_sensor/p1lora_a101/link/config`. The receiver subscribes to
 `homeassistant/status` and publishes discovery again when Home Assistant reports `online`.
+When the receiver Web UI is enabled, the discovered device also includes its configuration URL.
 
 ### Entities
 
@@ -328,6 +356,8 @@ Discovery configs go to `homeassistant/sensor/p1lora_a101/<key>/config` and
 | `voltage_l1`, `voltage_l2`, `voltage_l3` | Voltage L1–L3 | V | voltage | measurement |
 | `current_l1`, `current_l2`, `current_l3` | Current L1–L3 | A | current | measurement |
 | `tariff` | Active Tariff | — | — | — |
+| `wifi_rssi` | WiFi RSSI | dBm | signal_strength | measurement |
+| `ip_address` | IP Address | — | — | — |
 | `rssi` | LoRa RSSI *(diagnostic)* | dBm | signal_strength | measurement |
 | `p1_crc_errors` | P1 CRC errors *(diagnostic)* | — | — | total_increasing |
 | `link` | LoRa link *(diagnostic, binary sensor)* | — | connectivity | — |
@@ -413,31 +443,36 @@ serial log. A jump of 1000 or more is treated as a transmitter restart.
 
 ## Security notes
 
-- **Keep credentials out of git.** `P1LoRaReceiver/secrets.h` is tracked with empty values.
-  Once you fill it in, `git add -A` or `git commit -a` will pick it up. To stop tracking local
-  changes, run `git update-index --skip-worktree P1LoRaReceiver/secrets.h`.
+- **Network credentials are stored in ESP32 NVS**, not in the firmware source or image. NVS
+  flash encryption is not enabled here; someone with physical flash access may be able to
+  recover them.
+- **First-time setup uses a temporary WPA2 Wi-Fi AP and plain HTTP.** Its random key is printed
+  to USB serial and is disabled after provisioning or restart. Anyone with that temporary key
+  can access the setup page, so keep it private until setup finishes. The authenticated settings
+  page uses HTTP on the LAN, so keep it on a trusted network too.
 - **The radio link has no encryption or authentication.** Packets have a CRC-8 and a network
   ID, but no encryption or signature. Anyone in range can read your meter values, or send
   packets with your network ID that the receiver will accept. Treat the values as
   informational, not as a control or billing source.
 - **MQTT is plain TCP.** There is no TLS support. Keep the broker on your LAN and use a
   dedicated MQTT user.
-- **Set an OTA password.** With an empty `OTA_PASSWORD`, anyone on the LAN can flash new
-  firmware to the receiver.
+- **Set an admin password during setup.** It protects both Arduino OTA and the Web UI. The Web
+  UI uses Digest authentication and only accepts clients on the same IP subnet. Keep it on a
+  trusted LAN.
 
 ## Troubleshooting
 
 | Log message | Likely cause |
 |-------------|--------------|
-| `LR22: no answer to +++ (check wiring, 9600 baud)` | TXD/RXD swapped, wrong RX/TX pins, or the module isn't powered. The board keeps running with the module's current settings. |
-| `LR22: <NAME> not supported here, skipped` | The module firmware doesn't know that AT command. Harmless if the remaining settings match the other side. |
-| `TX seq=… FAILED: LR22 busy` | AUX stayed high for 500 ms. Check the AUX wiring. |
-| `P1 telegram dropped: bad CRC` | Noise or a loose P1 cable. The count also shows in Home Assistant as `P1 CRC errors`. |
-| `TX seq=… status (no P1 data)` | The transmitter gets no valid telegrams. Check the P1 Data wiring (GPIO16) and its pull-up to 3.3V, the resistor between P1 pins 1 and 2 (Data Request), the ground, and that the meter's P1 port is enabled. |
-| `RX from another network (0x…), ignored` | Another pair is using the same channel. Use different `NETWORK_ID` values. |
-| `RX … bytes, no valid packet` | Bytes arrived but held no valid packet: another LoRa device on the same channel and air rate, or the two sketches have different copies of `p1_packet.*`. |
+| `[... ms] [TX/RX/LR22] ... no answer to +++` | TXD/RXD swapped, wrong RX/TX pins, or the module isn't powered. The board keeps running with the module's current settings. |
+| `[... ms] [TX/RX/LR22] ... <NAME> not supported here, skipped` | The module firmware doesn't know that AT command. Harmless if the remaining settings match the other side. |
+| `[... ms] [TX] WARN TX seq=… failed` | AUX stayed high for 500 ms or the UART did not accept the complete packet. Check AUX and LR22 wiring. The transmitter retries the same sequence and reconfigures the radio after three consecutive failures. |
+| `[... ms] [TX] WARN P1 telegram dropped: bad CRC` | Noise or a loose P1 cable. The count also shows in Home Assistant as `P1 CRC errors`. |
+| `[... ms] [TX] INFO TX seq=… status (no P1 data)` | The transmitter gets no valid telegrams. Check the P1 Data wiring (GPIO16) and its pull-up to 3.3V, the resistor between P1 pins 1 and 2 (Data Request), the ground, and that the meter's P1 port is enabled. |
+| `[... ms] [RX] INFO Ignoring packet from another network` | Another pair is using the same channel. Use different `NETWORK_ID` values. |
+| `[... ms] [RX] WARN Received … bytes with no valid packet` | Bytes arrived but held no valid packet: another LoRa device on the same channel and air rate, or the two sketches have different copies of `p1_packet.*`. |
 | No `RX` lines at all on the receiver | The two sides have a different `LR22_LEVEL` or `LR22_CHANNEL` (the modules can't hear each other), or the transmitter isn't sending. |
-| `MQTT connecting... failed, state <n>` | Wrong `MQTT_HOST`, port or credentials. `<n>` is the PubSubClient state code (e.g. `5` = not authorized). |
+| `[... ms] [RX] WARN MQTT connection failed: ...` | Wrong broker host, port or credentials, or the broker is unavailable. The log includes attempt number, connect duration, state name/code and Wi-Fi RSSI. |
 | Meter entities unavailable, `LoRa link` on | Status packets arrive but no meter data. See "status (no P1 data)" above. |
 | All energy sensors stay empty | Your meter uses different OBIS codes. See [Hardware](#hardware). |
 
@@ -449,7 +484,8 @@ P1LoRaTransmitter/
   p1_telegram.{h,cpp}     DSMR telegram parser + CRC16 (no Arduino dependency)
 P1LoRaReceiver/
   P1LoRaReceiver.ino      packet handling, MQTT, HA discovery, OTA
-  secrets.h               WiFi / MQTT / OTA credentials
+  runtime_settings.h     validated receiver Web UI settings
+  network_settings.h     validated runtime Wi-Fi / MQTT / admin credentials
 homeassistant/
   configuration.yaml      helper sensors for the dashboard
   dashboard-views.yaml    full dashboard (raw configuration editor)
@@ -460,6 +496,13 @@ Both sketches (a copy in each folder):
   lr22.{h,cpp}            DX-LR22 driver: AT configuration, send, frame receive
   lr22_esp32.h            LR22Port on ESP32 HardwareSerial + common LR22 settings
   p1_packet.{h,cpp}       59-byte radio packet encode/decode + CRC-8
+```
+
+Host-side checks cover runtime numeric bounds and network credential validation:
+
+```bash
+g++ -std=c++11 -Wall -Wextra -pedantic tests/runtime_settings_test.cpp -o /tmp/zat-runtime-settings-test && /tmp/zat-runtime-settings-test
+g++ -std=c++11 -Wall -Wextra -pedantic tests/network_settings_test.cpp -o /tmp/zat-network-settings-test && /tmp/zat-network-settings-test
 ```
 
 Arduino builds every file in the sketch folder, so the shared files are copied into both. If

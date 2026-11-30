@@ -2,13 +2,15 @@
 #pragma once
 
 #include <Arduino.h>
+#include <string.h>
 
 #include "config.h"
 #include "lr22.h"
 
 class LR22SerialPort : public LR22Port {
  public:
-  LR22SerialPort(HardwareSerial &serial, Print &logOut) : serial_(serial), log_(logOut) {}
+  LR22SerialPort(HardwareSerial &serial, Print &logOut, const char *role)
+      : serial_(serial), log_(logOut), role_(role) {}
 
   void begin() {
     pinMode(PIN_LR22_AUX, INPUT);
@@ -25,11 +27,20 @@ class LR22SerialPort : public LR22Port {
   bool auxHigh() override { return digitalRead(PIN_LR22_AUX) == HIGH; }
   uint32_t millis() override { return ::millis(); }
   void delay(uint32_t ms) override { ::delay(ms); }
-  void log(const char *line) override { log_.println(line); }
+  void log(const char *line) override {
+    const bool warning = strstr(line, "no answer") || strstr(line, "failed");
+    log_.print('[');
+    log_.print((unsigned long)::millis());
+    log_.print(F(" ms] ["));
+    log_.print(role_);
+    log_.print(warning ? F("/LR22] WARN ") : F("/LR22] INFO "));
+    log_.println(line);
+  }
 
  private:
   HardwareSerial &serial_;
   Print &log_;
+  const char *role_;
 };
 
 // Transparent mode, always receiving ("high aging" mode), M0/M1 ignored, 230-byte
