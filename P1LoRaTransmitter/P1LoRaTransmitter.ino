@@ -90,6 +90,10 @@ static bool validCsrf() {
   return csrfToken.length() == 16 && management.arg("csrf") == csrfToken;
 }
 
+static void appendManagementStyles(String &html) {
+  html += F("<style>:root{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#1d2b36;background:#f4f7f9;color-scheme:light}*{box-sizing:border-box}body{margin:0;padding:28px 16px}main{max-width:760px;margin:0 auto}.eyebrow{font-size:11px;font-weight:700;letter-spacing:.12em;color:#487a73;margin:0 0 8px}h1{font-size:27px;line-height:1.2;margin:0}.intro{margin:9px 0 0;color:#61717c;line-height:1.5}.card{background:#fff;border:1px solid #dbe3e7;border-radius:12px;padding:20px;margin:16px 0;box-shadow:0 4px 14px #18323d0a}h2{font-size:16px;margin:0 0 14px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.metric{padding:12px;background:#f7f9fa;border-radius:8px}.metric-label{display:block;color:#60717a;font-size:12px;margin-bottom:5px}.metric-value{display:block;font-size:18px;font-weight:650;overflow-wrap:anywhere}.hint{font-size:13px;line-height:1.5;color:#64737c;margin:10px 0 0}.field{display:block;font-size:14px;font-weight:600;margin:14px 0}.field small{display:block;font-size:12px;font-weight:400;color:#64737c;margin-top:5px}input{width:100%;max-width:360px;display:block;margin-top:6px;padding:10px 11px;border:1px solid #bdcbd0;border-radius:7px;background:white;color:inherit;font:inherit}input:focus{outline:2px solid #3a8d82;outline-offset:1px}.check{display:flex;align-items:center;gap:9px}.check input{width:16px;margin:0}button{border:0;border-radius:7px;padding:10px 15px;background:#256f68;color:white;font:inherit;font-weight:650;cursor:pointer}button:hover{background:#1b5a55}a{color:#17695f}@media(max-width:480px){body{padding:20px 12px}.card{padding:16px}h1{font-size:24px}}</style>");
+}
+
 static void setupPortalPage();
 
 static void managementPage() {
@@ -100,36 +104,35 @@ static void managementPage() {
   }
   if (!requireAdmin()) return;
   csrfToken = makeCsrfToken();
-  String html = F("<!doctype html><meta name='viewport' content='width=device-width'><title>Zat transmitter</title><h1>Zat transmitter</h1>");
-  html += F("<p>Wi-Fi: ");
-  html += WiFi.status() == WL_CONNECTED ? F("connected") : (wifiEnabled ? F("connecting") : F("off"));
-  html += F("</p><p>IP: ");
-  html += WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String(F("not connected"));
-  html += F("</p><p>Last P1 telegram: ");
+  const bool wifiConnected = WiFi.status() == WL_CONNECTED;
+  String html = F("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Zat transmitter</title>");
+  appendManagementStyles(html);
+  html += F("<body><main><header><p class='eyebrow'>ZAT / TRANSMITTER</p><h1>Transmitter status</h1><p class='intro'>Meter input, LoRa transmission, and local network settings.</p></header><section class='card'><h2>Device status</h2><div class='grid'><div class='metric'><span class='metric-label'>Station Wi-Fi</span><strong class='metric-value'>");
+  html += wifiConnected ? F("Connected") : (wifiEnabled ? F("Connecting") : F("Off"));
+  html += F("</strong></div><div class='metric'><span class='metric-label'>Network IP</span><strong class='metric-value'>");
+  html += wifiConnected ? WiFi.localIP().toString() : String(F("Not connected"));
+  html += F("</strong></div><div class='metric'><span class='metric-label'>Last P1 telegram</span><strong class='metric-value'>");
   if (latestTelegram) {
     html += String((uint32_t)(millis() - latestMs) / 1000);
     html += F(" s ago");
   } else {
     html += F("never");
   }
-  html += F("; CRC errors: ");
+  html += F("</strong></div><div class='metric'><span class='metric-label'>P1 CRC errors</span><strong class='metric-value'>");
   html += String(parser.crcErrors());
-  html += F("; TX sequence: ");
+  html += F("</strong></div><div class='metric'><span class='metric-label'>TX sequence</span><strong class='metric-value'>");
   html += String(seq);
-  html += F("</p>");
-  html += F("<form method='post' action='/settings'><input type='hidden' name='csrf' value='");
+  html += F("</strong></div></div></section><section class='card'><h2>Operating settings</h2><p class='hint'>Station Wi-Fi is optional and stays off by default.</p><form method='post' action='/settings'><input type='hidden' name='csrf' value='");
   html += csrfToken;
-  html += F("'><label><input type='checkbox' name='wifiEnabled' value='1'");
+  html += F("'><label class='field check'><input type='checkbox' name='wifiEnabled' value='1'");
   if (wifiEnabled) html += F(" checked");
-  html += F("> Enable station Wi-Fi</label><br><label>Transmit period (ms, 1000–30000) <input type='number' name='tx' min='1000' max='30000' value='");
+  html += F("> Enable station Wi-Fi</label><label class='field'>Transmit period<input type='number' name='tx' min='1000' max='30000' value='");
   html += String(txPeriodMs);
-  html += F("'></label><br><label>P1 stale time (ms, 5000–300000) <input type='number' name='stale' min='5000' max='300000' value='");
+  html += F("'><small>Milliseconds, 1,000–30,000.</small></label><label class='field'>P1 stale threshold<input type='number' name='stale' min='5000' max='300000' value='");
   html += String(p1StaleMs);
-  html += F("'></label><br><label>Status packet period (ms, 10000–600000) <input type='number' name='status' min='10000' max='600000' value='");
+  html += F("'><small>Milliseconds, 5,000–300,000.</small></label><label class='field'>Status packet period<input type='number' name='status' min='10000' max='600000' value='");
   html += String(statusPeriodMs);
-  html += F("'></label><br>");
-  html += F("<button>Save</button></form>");
-  html += F("<p><a href='/setup'>Wi-Fi setup</a> is available only while connected to the protected setup AP. To open it, hold BOOT for 2 seconds.</p>");
+  html += F("'><small>Milliseconds, 10,000–600,000.</small></label><button>Save settings</button></form></section><p class='hint'><a href='/setup'>Wi-Fi setup</a> is available from the protected setup AP. Hold BOOT for 2 seconds to open it.</p></main></body></html>");
   management.sendHeader("Cache-Control", "no-store");
   management.sendHeader("X-Content-Type-Options", "nosniff");
   management.sendHeader("Referrer-Policy", "no-referrer");
@@ -185,13 +188,18 @@ static void setupPortalPage() {
   }
   csrfToken = makeCsrfToken();
   const bool onboarding = adminPassword.length() < 12;
-  String html = F("<!doctype html><meta name='viewport' content='width=device-width'><title>Zat transmitter setup</title><h1>Zat transmitter setup</h1><p>Wi-Fi password is never displayed. Leave Wi-Fi off to preserve low-power operation.</p><form method='post' action='/setup'><input type='hidden' name='csrf' value='");
+  String html = F("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Zat transmitter setup</title>");
+  appendManagementStyles(html);
+  html += F("<body><main><header><p class='eyebrow'>ZAT / TRANSMITTER</p><h1>Transmitter setup</h1><p class='intro'>Wi-Fi is optional. Leave it off to preserve low-power operation.</p></header><section class='card'><form method='post' action='/setup'><input type='hidden' name='csrf' value='");
   html += csrfToken;
-  html += F("'><label>Management password (minimum 12 characters) <input type='password' name='adminPassword' minlength='12' maxlength='64'");
+  html += F("'><label class='field'>Management password<input type='password' name='adminPassword' minlength='12' maxlength='64'");
   if (onboarding) html += F(" required");
-  html += F("></label><br><label>Wi-Fi name <input name='ssid' maxlength='32'></label><br><label>Wi-Fi password <input type='password' name='wifiPassword' maxlength='64'></label><br><label><input type='checkbox' name='wifiEnabled' value='1'");
+  html += F(">");
+  html += onboarding ? F("<small>Required; use 12–64 characters.</small>")
+                     : F("<small>Use 12–64 characters. Leave blank to keep the current password.</small>");
+  html += F("</label><label class='field'>Wi-Fi network name<input name='ssid' maxlength='32'></label><label class='field'>Wi-Fi password<input type='password' name='wifiPassword' maxlength='64'><small>Wi-Fi credentials are entered only through this protected setup AP.</small></label><label class='field check'><input type='checkbox' name='wifiEnabled' value='1'");
   if (wifiEnabled) html += F(" checked");
-  html += F("> Enable station Wi-Fi</label><br><button>Save</button></form>");
+  html += F("> Enable station Wi-Fi</label><button>Save setup</button></form></section></main></body></html>");
   management.sendHeader("Cache-Control", "no-store");
   management.send(200, "text/html", html);
 }

@@ -23,6 +23,7 @@ new unique IDs, so while the old ones are still registered, Home Assistant names
 - [Wiring](#wiring)
   - [The transmitter build](#the-transmitter-build)
 - [Installation](#installation)
+- [Device management](#device-management)
 - [Configuration](#configuration)
 - [Home Assistant and MQTT](#home-assistant-and-mqtt)
 - [Radio packet format](#radio-packet-format)
@@ -75,11 +76,12 @@ flowchart LR
 ```
 
 1. **Transmitter** (`P1LoRaTransmitter`): reads DSMR telegrams from the meter and drops any
-   with a bad CRC. Every 5 s (`TX_PERIOD_MS`) it sends the newest valid reading, but only when
-   a new telegram has arrived since the last packet.
-   - Readings older than 30 s (`P1_STALE_MS`) are not sent.
-   - While no fresh data exists, it sends a status packet (no meter values) every 60 s
-     (`STATUS_PERIOD_MS`).
+   with a bad CRC. By default, every 5 s (`TX_PERIOD_MS`) it sends the newest valid reading,
+   but only when a new telegram has arrived since the last packet. The period can be changed in
+   the transmitter UI.
+   - By default, readings older than 30 s (`P1_STALE_MS`) are not sent.
+   - While no fresh data exists, it sends a status packet (no meter values) every 60 s by
+     default (`STATUS_PERIOD_MS`). Both values are adjustable in the transmitter UI.
 2. **Receiver** (`P1LoRaReceiver`): drops packets that are malformed or carry another network
    ID. It publishes each value to MQTT and adds two computed values, `Energy Total` and
    `Export Total` (T1 + T2 + T3). It also reports the LoRa RSSI of each packet and the
@@ -173,8 +175,9 @@ The firmware is two Arduino sketches. There is no PlatformIO project and no preb
 1. Pick a `NETWORK_ID`, LoRa channel and air rate, and set them **the same** in
    `P1LoRaTransmitter/config.h` and `P1LoRaReceiver/config.h`. Each sketch has its own copy of
    `config.h`. See [Configuration](#configuration).
-2. Fill in `P1LoRaReceiver/secrets.h` (WiFi, MQTT, OTA). Don't commit it with real values;
-   see [Security notes](#security-notes).
+2. Set MQTT and optional OTA values in `P1LoRaReceiver/secrets.h`. Wi-Fi can be set there or
+   entered during receiver onboarding. Don't commit real credentials; see
+   [Security notes](#security-notes).
 
 ### 2. Flash the transmitter
 
@@ -198,18 +201,52 @@ arduino-cli compile --fqbn esp32:esp32:esp32 P1LoRaReceiver
 arduino-cli upload  --fqbn esp32:esp32:esp32 -p /dev/ttyUSB0 P1LoRaReceiver
 ```
 
-Later updates can be sent over WiFi with Arduino OTA, using `OTA_HOSTNAME` and
-`OTA_PASSWORD`.
+The receiver retains Arduino OTA over Wi-Fi, configured with `OTA_HOSTNAME` and
+`OTA_PASSWORD` in `secrets.h`. Upload firmware through Arduino IDE or `arduino-cli`; the
+management page does not upload firmware or show/change the OTA password.
 
-On first receiver boot, it opens a protected setup AP. The temporary AP password is printed to
-the serial log; set a management password (12–64 characters) and WiFi credentials in the portal.
-After joining WiFi, open the receiver's network IP for status and settings. If WiFi is lost, the
-setup AP opens after 30 seconds; hold **BOOT** for 2 seconds to open it manually.
+On first receiver boot, it opens a WPA2-protected setup AP named `Zat-RX-<network ID>` (for
+example, `Zat-RX-A101`). The temporary AP password is printed to serial. In the portal, set a
+12–64 character management password and optionally enter Wi-Fi credentials. After joining
+Wi-Fi, open the receiver's network IP and sign in as `admin`. If Wi-Fi is lost, the setup AP
+opens after 30 seconds; hold **BOOT** for 2 seconds to open it manually.
 
-The transmitter keeps WiFi off until enabled in its UI. Hold **BOOT** for 2 seconds while it is
-running to open its protected setup AP; the temporary AP password is printed to serial. Set the
-management password, optionally configure station WiFi, then open its network IP after it joins
-the network. When station WiFi is off, hold **BOOT** again to reopen the UI through the AP.
+The transmitter keeps Wi-Fi off until enabled. While it is running, hold **BOOT** for 2 seconds
+to open a WPA2-protected `Zat-TX-<network ID>` setup AP; its temporary password is printed to
+serial. Set a management password, optionally enter Wi-Fi credentials, then open its network IP
+and sign in as `admin`. When station Wi-Fi is off, hold **BOOT** again to reopen the UI through
+the setup AP.
+
+## Device management
+
+### Receiver page
+
+![Receiver management page showing connection status, LoRa activity, and recovery timers](assets/receiver-management-ui.png)
+
+![Receiver management page at mobile width, with all content visible](assets/receiver-management-ui-mobile.png)
+
+These screenshots show the page after sign-in, with illustrative status values; the mobile
+layout was checked at 390 px wide with no horizontal overflow. Open
+`http://<receiver-ip>/` from the local network and sign in with username `admin` and the
+management password chosen during onboarding. Reload the page to refresh its status values.
+
+- **Connections** shows Wi-Fi and MQTT status, Wi-Fi signal strength, and the receiver's IP.
+- **LoRa activity** shows received and lost packet counts and the age of the last packet.
+- **Connection recovery** sets separate Wi-Fi and MQTT outage timers. Each defaults to 5 minutes;
+  use 0 to disable it or choose 1–120 minutes. The MQTT timer counts only while Wi-Fi is up.
+  Reboot countdowns pause during first-time setup and while a device is connected to the setup AP.
+
+Changes are stored on the receiver. Wi-Fi credentials are entered only through the protected
+setup AP. The page is a status/settings interface, not a firmware uploader; use Arduino OTA for
+receiver updates.
+
+### Transmitter page
+
+When station Wi-Fi is enabled, the transmitter serves its own authenticated management page at
+its local IP. It shows Wi-Fi and P1/LoRa status, lets you switch station Wi-Fi off, and stores
+three timing settings: transmit period (1–30 s), P1 stale threshold (5–300 s), and status packet
+period (10–600 s). Wi-Fi remains off by default; hold **BOOT** for 2 seconds to reopen the
+setup AP when you need the page while Wi-Fi is off.
 
 ### 4. Check the serial logs
 
@@ -318,13 +355,13 @@ status packets while the meter is silent.
 
 ### Management settings
 
-- Receiver WiFi and MQTT disconnect reboot timers default to 5 minutes. Set either to 0 to
-  disable its watchdog, or choose 1–120 minutes.
-- Transmitter station WiFi is off by default. Its UI allows 1–30 second transmit periods,
-  5–300 second P1 stale thresholds, and 10–600 second status packet periods.
-- Each management page requires a 12–64 character password. Setup AP passwords are generated
-  for each portal session and printed only to the local serial log. WiFi credentials can only
-  be changed while connected to the protected setup AP.
+- Receiver Wi-Fi and MQTT outage reboot timers default to 5 minutes; each accepts 0–120 minutes,
+  where 0 disables it. MQTT time is counted only while Wi-Fi is connected.
+- Transmitter station Wi-Fi is off by default. Its UI allows a 1–30 second transmit period,
+  5–300 second P1 stale threshold, and 10–600 second status packet period.
+- The management login username is `admin`; choose a 12–64 character password during setup.
+  Setup AP passwords are generated per portal session and printed to the local serial log.
+  Wi-Fi credentials can only be changed while connected to the protected setup AP.
 
 ## Home Assistant and MQTT
 
@@ -455,8 +492,9 @@ serial log. A jump of 1000 or more is treated as a transmitter restart.
   dedicated MQTT user.
 - **Set an OTA password.** With an empty `OTA_PASSWORD`, anyone on the LAN can flash new
   firmware to the receiver.
-- The management pages use the ESP32 HTTP server on the local network. Keep the device on a
-  trusted LAN and use the protected setup AP for WiFi credential changes.
+- The management pages use HTTP Digest authentication on the local network, without TLS. Keep
+  the devices on a trusted LAN. Wi-Fi credentials can only be changed through the protected
+  setup AP and are never displayed in the UI.
 
 ## Troubleshooting
 

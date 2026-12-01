@@ -246,18 +246,26 @@ static bool validCsrf() {
   return csrfToken.length() == 16 && management.arg("csrf") == csrfToken;
 }
 
+static void appendManagementStyles(String &html) {
+  html += F("<style>:root{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#1d2b36;background:#f4f7f9;color-scheme:light}*{box-sizing:border-box}body{margin:0;padding:28px 16px}main{max-width:760px;margin:0 auto}.eyebrow{font-size:11px;font-weight:700;letter-spacing:.12em;color:#487a73;margin:0 0 8px}h1{font-size:27px;line-height:1.2;margin:0}.intro{margin:9px 0 0;color:#61717c;line-height:1.5}.card{background:#fff;border:1px solid #dbe3e7;border-radius:12px;padding:20px;margin:16px 0;box-shadow:0 4px 14px #18323d0a}h2{font-size:16px;margin:0 0 14px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.metric{padding:12px;background:#f7f9fa;border-radius:8px}.metric-label{display:block;color:#60717a;font-size:12px;margin-bottom:5px}.metric-value{display:block;font-size:18px;font-weight:650;overflow-wrap:anywhere}.hint{font-size:13px;line-height:1.5;color:#64737c;margin:10px 0 0}.field{display:block;font-size:14px;font-weight:600;margin:14px 0}.field small{display:block;font-size:12px;font-weight:400;color:#64737c;margin-top:5px}input{width:100%;max-width:360px;display:block;margin-top:6px;padding:10px 11px;border:1px solid #bdcbd0;border-radius:7px;background:white;color:inherit;font:inherit}input:focus{outline:2px solid #3a8d82;outline-offset:1px}.check{display:flex;align-items:center;gap:9px}.check input{width:16px;margin:0}button{border:0;border-radius:7px;padding:10px 15px;background:#256f68;color:white;font:inherit;font-weight:650;cursor:pointer}button:hover{background:#1b5a55}a{color:#17695f}@media(max-width:480px){body{padding:20px 12px}.card{padding:16px}h1{font-size:24px}}</style>");
+}
+
 static void setupPage() {
   if (!isPortalClient()) {
     management.send(403, "text/plain", "Wi-Fi credentials can only be changed through the protected setup access point.");
     return;
   }
   csrfToken = makeCsrfToken();
-  String html = F("<!doctype html><meta name='viewport' content='width=device-width'><title>Zat receiver setup</title><h1>Zat receiver setup</h1><p>Wi-Fi and MQTT passwords are never displayed. Leave network fields blank to keep the current Wi-Fi settings.</p><form method='post' action='/setup'><input type='hidden' name='csrf' value='");
+  String html = F("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Zat receiver setup</title>");
+  appendManagementStyles(html);
+  html += F("<body><main><header><p class='eyebrow'>ZAT / RECEIVER</p><h1>Receiver setup</h1><p class='intro'>Configure Wi-Fi and choose a password for the management page.</p></header><section class='card'><form method='post' action='/setup'><input type='hidden' name='csrf' value='");
   html += csrfToken;
-  html += F("'><label>Wi-Fi name <input name='ssid' maxlength='32'></label><br><label>Wi-Fi password <input name='wifiPassword' type='password' maxlength='64'></label><br><label>Management password (minimum 12 characters) <input name='adminPassword' type='password' minlength='12' maxlength='64'");
+  html += F("'><label class='field'>Wi-Fi network name<input name='ssid' maxlength='32'><small>Leave the name blank to keep the current Wi-Fi settings.</small></label><label class='field'>Wi-Fi password<input name='wifiPassword' type='password' maxlength='64'></label><label class='field'>Management password<input name='adminPassword' type='password' minlength='12' maxlength='64'");
   if (adminPassword.length() < 12) html += F(" required");
   html += F(">");
-  html += F("</label><br><button>Save</button></form>");
+  html += adminPassword.length() < 12 ? F("<small>Required; use 12–64 characters.</small>")
+                                    : F("<small>Use 12–64 characters. Leave blank to keep the current password.</small>");
+  html += F("</label><button>Save setup</button></form></section></main></body></html>");
   management.sendHeader("Cache-Control", "no-store");
   management.send(200, "text/html", html);
 }
@@ -308,28 +316,40 @@ static void managementPage() {
   }
   if (!requireAdmin()) return;
   csrfToken = makeCsrfToken();
-  String html = F("<!doctype html><meta name='viewport' content='width=device-width'><title>Zat receiver</title><h1>Zat receiver</h1><p>Wi-Fi: ");
-  html += WiFi.status() == WL_CONNECTED ? F("connected") : F("disconnected");
-  html += F("</p><p>MQTT: ");
-  html += mqtt.connected() ? F("connected") : F("disconnected");
-  html += F("</p><p>LoRa packets: ");
+  const bool wifiConnected = WiFi.status() == WL_CONNECTED;
+  String html = F("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Zat receiver</title>");
+  appendManagementStyles(html);
+  html += F("<body><main><header><p class='eyebrow'>ZAT / RECEIVER</p><h1>Receiver status</h1><p class='intro'>Connection health, LoRa activity, and recovery settings.</p></header><section class='card'><h2>Connections</h2><div class='grid'><div class='metric'><span class='metric-label'>Wi-Fi</span><strong class='metric-value'>");
+  html += wifiConnected ? F("Connected") : F("Disconnected");
+  html += F("</strong></div><div class='metric'><span class='metric-label'>MQTT</span><strong class='metric-value'>");
+  html += mqtt.connected() ? F("Connected") : F("Disconnected");
+  html += F("</strong></div><div class='metric'><span class='metric-label'>Wi-Fi signal</span><strong class='metric-value'>");
+  if (wifiConnected) {
+    html += String(WiFi.RSSI());
+    html += F(" dBm");
+  } else {
+    html += F("—");
+  }
+  html += F("</strong></div><div class='metric'><span class='metric-label'>Network IP</span><strong class='metric-value'>");
+  html += wifiConnected ? WiFi.localIP().toString() : String(F("Not connected"));
+  html += F("</strong></div></div></section><section class='card'><h2>LoRa activity</h2><div class='grid'><div class='metric'><span class='metric-label'>Packets received</span><strong class='metric-value'>");
   html += String(packets);
-  html += F(" received, ");
+  html += F("</strong></div><div class='metric'><span class='metric-label'>Packets lost</span><strong class='metric-value'>");
   html += String(lostPackets);
-  html += F(" lost. Last packet: ");
+  html += F("</strong></div></div><p class='hint'>Last packet: ");
   if (lastPacketMs) {
     html += String((uint32_t)(millis() - lastPacketMs) / 1000);
     html += F(" s ago");
   } else {
     html += F("never");
   }
-  html += F("</p><form method='post' action='/settings'><input type='hidden' name='csrf' value='");
+  html += F("</p></section><section class='card'><h2>Connection recovery</h2><p class='hint'>Restart the receiver after a sustained Wi-Fi or MQTT outage. Set a timer to 0 to disable it.</p><form method='post' action='/settings'><input type='hidden' name='csrf' value='");
   html += csrfToken;
-  html += F("'><label>Reboot after Wi-Fi loss (minutes, 0 disables) <input type='number' name='wifi' min='0' max='120' value='");
+  html += F("'><label class='field'>Wi-Fi outage<input type='number' name='wifi' min='0' max='120' value='");
   html += String(wifiRebootMinutes);
-  html += F("'></label><br><label>Reboot after MQTT loss (minutes, 0 disables) <input type='number' name='mqtt' min='0' max='120' value='");
+  html += F("'><small>Minutes before restart; 0 disables this timer.</small></label><label class='field'>MQTT outage<input type='number' name='mqtt' min='0' max='120' value='");
   html += String(mqttRebootMinutes);
-  html += F("'></label><br><button>Save settings</button></form><p>For Wi-Fi setup, hold BOOT for 2 seconds to open the protected setup portal.</p>");
+  html += F("'><small>Minutes before restart; 0 disables this timer.</small></label><button>Save settings</button></form></section><p class='hint'>For Wi-Fi setup, hold BOOT for 2 seconds to open the protected setup portal.</p></main></body></html>");
   management.sendHeader("Cache-Control", "no-store");
   management.sendHeader("X-Content-Type-Options", "nosniff");
   management.sendHeader("Referrer-Policy", "no-referrer");
