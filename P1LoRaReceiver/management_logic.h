@@ -2,6 +2,22 @@
 
 #include <stdint.h>
 
+template <typename Token>
+static inline void keepCsrfToken(Token &current, const Token &candidate) {
+  if (current.length() == 0) current = candidate;
+}
+
+template <typename Value>
+static inline bool configValueChanged(const Value &current, const Value &next) {
+  return !(current == next);
+}
+
+template <typename Value>
+static inline Value passwordAfterEdit(const Value &saved, const Value &entered, bool clear) {
+  if (clear) return Value();
+  return entered.length() == 0 ? saved : entered;
+}
+
 static inline bool timeoutElapsed(uint32_t now, uint32_t since, uint32_t timeoutMs) {
   return timeoutMs != 0 && (uint32_t)(now - since) >= timeoutMs;
 }

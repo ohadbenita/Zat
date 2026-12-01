@@ -195,8 +195,27 @@ static void publishDiscovery() {
            nodeId, stateTopic, availBridge, deviceJson);
   mqtt.publish(cfgTopic, payload, true);
 
+  topic(stateTopic, sizeof(stateTopic), "wifi");
+  snprintf(cfgTopic, sizeof(cfgTopic), HA_DISCOVERY_PREFIX "/binary_sensor/%s/wifi_link/config", nodeId);
+  snprintf(payload, sizeof(payload),
+           "{\"name\":\"Wi-Fi link\",\"uniq_id\":\"%s_wifi_link\",\"stat_t\":\"%s\","
+           "\"dev_cla\":\"connectivity\",\"ent_cat\":\"diagnostic\",\"pl_on\":\"online\","
+           "\"pl_off\":\"offline\",\"avty_t\":\"%s\",%s}",
+           nodeId, stateTopic, availBridge, deviceJson);
+  mqtt.publish(cfgTopic, payload, true);
+
+  topic(stateTopic, sizeof(stateTopic), "bridge");
+  snprintf(cfgTopic, sizeof(cfgTopic), HA_DISCOVERY_PREFIX "/binary_sensor/%s/mqtt_link/config", nodeId);
+  snprintf(payload, sizeof(payload),
+           "{\"name\":\"MQTT link\",\"uniq_id\":\"%s_mqtt_link\",\"stat_t\":\"%s\","
+           "\"dev_cla\":\"connectivity\",\"ent_cat\":\"diagnostic\",\"pl_on\":\"online\","
+           "\"pl_off\":\"offline\",%s}",
+           nodeId, stateTopic, deviceJson);
+  mqtt.publish(cfgTopic, payload, true);
+
   publish("meter", meterOnline ? "online" : "offline");
   publish("link", linkOn ? "ON" : "OFF");
+  publish("wifi", "online");
   Serial.println(F("MQTT discovery published"));
 }
 
@@ -267,7 +286,7 @@ static void appendConfigurationForm(String &html, bool onboarding) {
   html += csrfToken;
   html += F("'><h3>Wi-Fi</h3><label class='field'>Network name<input name='ssid' maxlength='32' value='");
   appendHtmlEscaped(html, wifiSsid);
-  html += F("'><small>Leave blank to disable Wi-Fi. Changing networks with a blank password selects an open network.</small></label><label class='field'>Wi-Fi password<input type='password' name='wifiPassword' maxlength='64' autocomplete='new-password'><small>Leave blank to keep the saved password.</small></label><label class='field check'><input type='checkbox' name='clearWifiPassword' value='1'>Clear saved Wi-Fi password</label>");
+  html += F("'><small>Leave blank to disable Wi-Fi. Changing networks keeps the saved password.</small></label><label class='field'>Wi-Fi password<input type='password' name='wifiPassword' maxlength='64' autocomplete='new-password'><small>Leave blank to keep it; use the checkbox to clear it.</small></label><label class='field check'><input type='checkbox' name='clearWifiPassword' value='1'>Clear saved Wi-Fi password</label>");
   html += F("<h3>MQTT broker</h3><label class='field'>Host or IP<input name='mqttHost' maxlength='253' value='");
   appendHtmlEscaped(html, mqttHost);
   html += F("'><small>Leave blank to disable MQTT.</small></label><label class='field'>Port<input type='number' name='mqttPort' min='1' max='65535' value='");
@@ -296,7 +315,7 @@ static void setupPage() {
     management.send(403, "text/plain", "Wi-Fi credentials can only be changed through the protected setup access point.");
     return;
   }
-  csrfToken = makeCsrfToken();
+  keepCsrfToken(csrfToken, makeCsrfToken());
   String html = F("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Zat receiver setup</title>");
   appendManagementStyles(html);
   html += F("<body><main><header><p class='eyebrow'>ZAT / RECEIVER</p><h1>Receiver setup</h1><p class='intro'>Configure Wi-Fi, MQTT, OTA, and the management login.</p></header><section class='card'><h2>Device configuration</h2>");
@@ -341,39 +360,76 @@ static void saveConfiguration() {
     return;
   }
 
-  const bool ssidChanged = newSsid != wifiSsid;
-  if (newSsid.length() == 0 || management.hasArg("clearWifiPassword")) {
-    wifiPassword = "";
-  } else if (enteredWifiPassword.length() > 0) {
-    wifiPassword = enteredWifiPassword;
-  } else if (ssidChanged) {
-    wifiPassword = "";
-  }
-  wifiSsid = newSsid;
-  if (newAdminPassword.length() > 0) {
-    adminPassword = newAdminPassword;
-  }
-  mqttHost = newMqttHost;
-  mqttPort = newMqttPort;
-  mqttUser = newMqttUser;
-  if (management.hasArg("clearMqttPassword")) mqttPassword = "";
-  else if (enteredMqttPassword.length() > 0) mqttPassword = enteredMqttPassword;
-  otaHostname = newOtaHostname;
-  if (management.hasArg("clearOtaPassword")) otaPassword = "";
-  else if (enteredOtaPassword.length() > 0) otaPassword = enteredOtaPassword;
+  const bool ssidChanged = configValueChanged(wifiSsid, newSsid);
+  const String newWifiPassword = passwordAfterEdit(
+      wifiPassword, enteredWifiPassword, management.hasArg("clearWifiPassword"));
 
-  settings.putString("ssid", wifiSsid);
-  settings.putString("wifi", wifiPassword);
-  settings.putString("admin", adminPassword);
-  settings.putString("mqtt_host", mqttHost);
-  settings.putUShort("mqtt_port", mqttPort);
-  settings.putString("mqtt_user", mqttUser);
-  settings.putString("mqtt_pass", mqttPassword);
-  settings.putString("ota_host", otaHostname);
-  settings.putString("ota_pass", otaPassword);
+  bool configurationChanged = false;
+  if (ssidChanged) {
+    wifiSsid = newSsid;
+    settings.putString("ssid", wifiSsid);
+    configurationChanged = true;
+  }
+  if (configValueChanged(wifiPassword, newWifiPassword)) {
+    wifiPassword = newWifiPassword;
+    settings.putString("wifi", wifiPassword);
+    configurationChanged = true;
+  }
+  if (newAdminPassword.length() > 0 && configValueChanged(adminPassword, newAdminPassword)) {
+    adminPassword = newAdminPassword;
+    settings.putString("admin", adminPassword);
+    configurationChanged = true;
+  }
+  if (configValueChanged(mqttHost, newMqttHost)) {
+    mqttHost = newMqttHost;
+    settings.putString("mqtt_host", mqttHost);
+    configurationChanged = true;
+  }
+  if (configValueChanged(mqttPort, newMqttPort)) {
+    mqttPort = newMqttPort;
+    settings.putUShort("mqtt_port", mqttPort);
+    configurationChanged = true;
+  }
+  if (configValueChanged(mqttUser, newMqttUser)) {
+    mqttUser = newMqttUser;
+    settings.putString("mqtt_user", mqttUser);
+    configurationChanged = true;
+  }
+  const String newMqttPassword = passwordAfterEdit(
+      mqttPassword, enteredMqttPassword, management.hasArg("clearMqttPassword"));
+  if (configValueChanged(mqttPassword, newMqttPassword)) {
+    mqttPassword = newMqttPassword;
+    settings.putString("mqtt_pass", mqttPassword);
+    configurationChanged = true;
+  }
+  if (configValueChanged(otaHostname, newOtaHostname)) {
+    otaHostname = newOtaHostname;
+    settings.putString("ota_host", otaHostname);
+    configurationChanged = true;
+  }
+  const String newOtaPassword = passwordAfterEdit(
+      otaPassword, enteredOtaPassword, management.hasArg("clearOtaPassword"));
+  if (configValueChanged(otaPassword, newOtaPassword)) {
+    otaPassword = newOtaPassword;
+    settings.putString("ota_pass", otaPassword);
+    configurationChanged = true;
+  }
 
   management.sendHeader("Cache-Control", "no-store");
-  management.send(200, "text/plain", "Configuration saved. Receiver restarting.");
+  if (!configurationChanged) {
+    management.sendHeader("Location", "/", true);
+    management.send(303, "text/plain", "No configuration changes; settings unchanged.");
+    return;
+  }
+
+  management.send(200, "text/html",
+                  F("<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    "<meta http-equiv='refresh' content='15;url=/'><title>Zat receiver restarting</title>"
+                    "<p>Configuration saved. The receiver is restarting; this page will reopen automatically.</p>"
+                    "<p>If you changed Wi-Fi networks, reconnect to that network first.</p><a href='/'>Try now</a>"
+                    "<script>async function reconnect(){try{const r=await fetch('/',{cache:'no-store'});"
+                    "if(r.status===200||r.status===401){location.replace('/');return}}catch(e){}"
+                    "setTimeout(reconnect,2000)}setTimeout(reconnect,3000)</script>"));
   delay(250);
   ESP.restart();
 }
@@ -385,7 +441,7 @@ static void managementPage() {
     return;
   }
   if (!requireAdmin()) return;
-  csrfToken = makeCsrfToken();
+  keepCsrfToken(csrfToken, makeCsrfToken());
   const bool wifiConnected = WiFi.status() == WL_CONNECTED;
   String html = F("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Zat receiver</title>");
   appendManagementStyles(html);
@@ -421,7 +477,7 @@ static void managementPage() {
   } else {
     html += F("never");
   }
-  html += F("</p></section><section class='card'><h2>Device configuration</h2><p class='hint'>Passwords are never shown. Form submissions use HTTP without TLS; use only on a trusted network. Saving configuration restarts the receiver.</p>");
+  html += F("</p></section><section class='card'><h2>Device configuration</h2><p class='hint'>Only changed fields are saved. Passwords are never shown. Form submissions use HTTP without TLS; use only on a trusted network. Saving changes restarts the receiver.</p>");
   appendConfigurationForm(html, false);
   html += F("</section><section class='card'><h2>Connection recovery</h2><p class='hint'>Restart the receiver after a sustained Wi-Fi or configured MQTT outage. Set a timer to 0 to disable it.</p><form method='post' action='/settings'><input type='hidden' name='csrf' value='");
   html += csrfToken;
@@ -452,7 +508,6 @@ static void saveManagementSettings() {
   mqttRebootMinutes = mqttMinutes;
   settings.putUShort("wifi_reboot", wifiMinutes);
   settings.putUShort("mqtt_reboot", mqttMinutes);
-  csrfToken = "";
   management.sendHeader("Location", "/", true);
   management.send(303, "text/plain", "Saved.");
 }
@@ -569,6 +624,7 @@ static void serviceNetwork() {
     if (connected) {
       Serial.println(F("ok"));
       publish("bridge", "online");
+      publish("wifi", "online");
       mqtt.subscribe(HA_DISCOVERY_PREFIX "/status");
       discoveryDue = true;
     } else {
@@ -586,6 +642,7 @@ static void serviceNetwork() {
   } else if (millis() - lastAvailabilityMs >= AVAILABILITY_REPUBLISH_MS) {
     lastAvailabilityMs = millis();
     publish("bridge", "online");
+    publish("wifi", "online");
     publish("meter", meterOnline ? "online" : "offline");
     publish("link", linkOn ? "ON" : "OFF");
   }
@@ -765,6 +822,7 @@ void loop() {
       logWifiDiagnostics();
     } else {
       Serial.println(F("WiFi disconnected"));
+      if (mqtt.connected()) publish("wifi", "offline");
     }
   }
   if (connected) {

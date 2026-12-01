@@ -47,8 +47,8 @@ new unique IDs, so while the old ones are still registered, Home Assistant names
   network ID, so several transmitter/receiver pairs can share a channel.
 - **Sets up the modem by itself.** At every boot, each ESP32 puts its DX-LR22 into AT mode,
   reads every setting and changes only the ones that differ from `config.h`.
-- **Home Assistant MQTT discovery.** 22 sensors plus a `LoRa link` connectivity sensor, with
-  retained states. Discovery is sent again when Home Assistant restarts.
+- **Home Assistant MQTT discovery.** 22 meter/diagnostic sensors plus LoRa, Wi-Fi, and MQTT
+  connectivity sensors, with retained states. Discovery is sent again when Home Assistant restarts.
 - **Availability tracking:**
   - Meter entities become unavailable when no meter data arrives for 20 s.
   - The `LoRa link` sensor turns off after 75 s without any packet.
@@ -229,7 +229,9 @@ the setup AP.
 These screenshots show the page after sign-in with illustrative status values and blank password
 fields; the mobile layout was checked at 390 px wide with no horizontal overflow. Open
 `http://<receiver-ip>/` from the local network and sign in with username `admin` and the
-management password chosen during onboarding. Reload the page to refresh its status values.
+management password chosen during onboarding. After a configuration change, the receiver restarts
+and the page reconnects automatically; if you changed Wi-Fi networks, reconnect to that network
+and open the receiver's new IP address.
 After upgrading from the older `secrets.h` firmware, Wi-Fi and admin settings already saved in
 ESP32 preferences are preserved. MQTT and OTA values previously compiled into firmware are not
 imported; enter those values in this page.
@@ -241,9 +243,12 @@ imported; enter those values in this page.
   use 0 to disable it or choose 1–120 minutes. The MQTT timer counts only while Wi-Fi is up.
   Reboot countdowns pause during first-time setup and while a device is connected to the setup AP.
 - **Device configuration** edits Wi-Fi, MQTT host/port/credentials, OTA hostname/password, and the
-  management password. Password fields are blank and preserve their saved value unless their
-  clear checkbox is selected. A blank MQTT host disables MQTT; OTA stays disabled until a password
-  of at least 12 characters is saved. Saving restarts the receiver.
+  management password. Only changed fields are saved. Password fields are blank and preserve
+  their saved value unless you enter a new value or select the matching clear checkbox. Changing
+  the Wi-Fi network keeps its saved password; a blank SSID disables Wi-Fi but also keeps the
+  password. A blank MQTT host disables MQTT; OTA stays disabled until a password of at least 12
+  characters is saved. Saving changes restarts the receiver; submitting unchanged settings does
+  not.
 
 Settings are stored on the receiver. The page is a status/settings interface, not a firmware
 uploader; use Arduino OTA for receiver updates.
@@ -377,13 +382,14 @@ Assistant gets the last values after a restart.
 | Topic | Payload | Meaning |
 |-------|---------|---------|
 | `p1lora/a101/bridge` | `online` / `offline` | Receiver connected to MQTT (`offline` is the Last Will) |
+| `p1lora/a101/wifi` | `online` / `offline` | Receiver Wi-Fi status, reported while MQTT is available |
 | `p1lora/a101/meter` | `online` / `offline` | Meter data received in the last `METER_TIMEOUT_MS` |
 | `p1lora/a101/link` | `ON` / `OFF` | Any packet received in the last `LINK_TIMEOUT_MS` |
 | `p1lora/a101/<key>` | number | One topic per entity below |
 
 Discovery configs go to `homeassistant/sensor/p1lora_a101/<key>/config` and
-`homeassistant/binary_sensor/p1lora_a101/link/config`. The receiver subscribes to
-`homeassistant/status` and publishes discovery again when Home Assistant reports `online`.
+`homeassistant/binary_sensor/p1lora_a101/{link,wifi_link,mqtt_link}/config`. The receiver subscribes
+to `homeassistant/status` and publishes discovery again when Home Assistant reports `online`.
 
 ### Entities
 
@@ -402,11 +408,15 @@ Discovery configs go to `homeassistant/sensor/p1lora_a101/<key>/config` and
 | `rssi` | LoRa RSSI *(diagnostic)* | dBm | signal_strength | measurement |
 | `p1_crc_errors` | P1 CRC errors *(diagnostic)* | — | — | total_increasing |
 | `link` | LoRa link *(diagnostic, binary sensor)* | — | connectivity | — |
+| `wifi_link` | Wi-Fi link *(diagnostic, binary sensor)* | — | connectivity | — |
+| `mqtt_link` | MQTT link *(diagnostic, binary sensor)* | — | connectivity | — |
 
-The meter entities are available only while both `bridge` and `meter` are `online`.
-Diagnostic entities depend only on `bridge`, so you can still see the RSSI and link state when
-the meter is silent. `Energy Total` and `Export Total` are only published when all three
-tariff values are present.
+The meter entities are available only while both `bridge` and `meter` are `online`. The `Wi-Fi`
+entity depends on `bridge` and reports Wi-Fi state while MQTT is available; if MQTT disconnects,
+Home Assistant marks it unavailable because the receiver can no longer report over MQTT. The
+`MQTT` entity reflects the `bridge` Last Will. Other diagnostic entities depend only on `bridge`,
+so you can still see RSSI and link state when the meter is silent. `Energy Total` and
+`Export Total` are only published when all three tariff values are present.
 
 For the Home Assistant **Energy dashboard**, use `Energy Total` as grid consumption and
 `Export Total` as return to grid. You can also add the per-tariff sensors separately.
