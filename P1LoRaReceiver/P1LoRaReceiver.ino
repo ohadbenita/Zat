@@ -69,10 +69,10 @@ static PubSubClient mqtt(wifiClient);
 static Preferences settings;
 static DNSServer captiveDns;
 static WebServer management(80);
+static const char SETUP_AP_PASSWORD[] = "Zat-Setup-2026!";
 static String wifiSsid;
 static String wifiPassword;
 static String adminPassword;
-static String portalPassword;
 static String csrfToken;
 static char base[32];       // p1lora/a101
 static char nodeId[24];     // p1lora_a101
@@ -207,15 +207,6 @@ static void logWifiDiagnostics() {
   const String gateway = WiFi.gatewayIP().toString();
   Serial.printf("WiFi status=%d RSSI=%d dBm IP=%s gateway=%s\n", (int)WiFi.status(),
                 WiFi.RSSI(), ip.c_str(), gateway.c_str());
-}
-
-static String newPortalPassword() {
-  char password[13];
-  for (int i = 0; i < 12; i++) {
-    password[i] = "0123456789abcdef"[esp_random() & 0x0f];
-  }
-  password[12] = '\0';
-  return String(password);
 }
 
 static bool isPortalClient() {
@@ -403,12 +394,11 @@ static void startCaptivePortal() {
   if (portalActive) return;
   char ssid[32];
   snprintf(ssid, sizeof(ssid), "Zat-RX-%04X", NETWORK_ID);
-  portalPassword = newPortalPassword();
   WiFi.mode(WIFI_AP_STA);
-  if (WiFi.softAP(ssid, portalPassword.c_str())) {
+  if (WiFi.softAP(ssid, SETUP_AP_PASSWORD)) {
     portalActive = true;
     captiveDns.start(53, "*", WiFi.softAPIP());
-    Serial.printf("Setup AP %s password=%s\n", ssid, portalPassword.c_str());
+    Serial.printf("Setup AP %s started\n", ssid);
   } else {
     Serial.println(F("Could not start setup AP"));
   }

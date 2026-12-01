@@ -206,10 +206,10 @@ The receiver retains Arduino OTA over Wi-Fi, configured with `OTA_HOSTNAME` and
 management page does not upload firmware or show/change the OTA password.
 
 On first receiver boot, it opens a WPA2-protected setup AP named `Zat-RX-<network ID>` (for
-example, `Zat-RX-A101`). The temporary AP password is printed to serial. In the portal, set a
-12–64 character management password and optionally enter Wi-Fi credentials. After joining
-Wi-Fi, open the receiver's network IP and sign in as `admin`. If Wi-Fi is lost, the setup AP
-opens after 30 seconds; hold **BOOT** for 2 seconds to open it manually.
+example, `Zat-RX-A101`). Its fixed password is `Zat-Setup-2026!` on all receivers. In the
+portal, set a 12–64 character management password and optionally enter Wi-Fi credentials. After
+joining Wi-Fi, open the receiver's network IP and sign in as `admin`. If Wi-Fi is lost, the setup
+AP opens after 30 seconds; hold **BOOT** for 2 seconds to open it manually.
 
 The transmitter keeps Wi-Fi off until enabled. While it is running, hold **BOOT** for 2 seconds
 to open a WPA2-protected `Zat-TX-<network ID>` setup AP; its temporary password is printed to
@@ -361,8 +361,9 @@ status packets while the meter is silent.
 - Transmitter station Wi-Fi is off by default. Its UI allows a 1–30 second transmit period,
   5–300 second P1 stale threshold, and 10–600 second status packet period.
 - The management login username is `admin`; choose a 12–64 character password during setup.
-  Setup AP passwords are generated per portal session and printed to the local serial log.
-  Wi-Fi credentials can only be changed while connected to the protected setup AP.
+  The receiver uses the documented shared setup AP password `Zat-Setup-2026!`; the transmitter
+  generates a temporary setup AP password per portal session and prints it to serial. Wi-Fi
+  credentials can only be changed while connected to the protected setup AP.
 
 ## Home Assistant and MQTT
 
@@ -496,6 +497,8 @@ serial log. A jump of 1000 or more is treated as a transmitter restart.
 - The management pages use HTTP Digest authentication on the local network, without TLS. Keep
   the devices on a trusted LAN. Wi-Fi credentials can only be changed through the protected
   setup AP and are never displayed in the UI.
+- The receiver setup AP password is shared and published above. Anyone nearby who knows it can
+  join while the AP is open, so set a unique management password during onboarding.
 
 ## Troubleshooting
 
