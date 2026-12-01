@@ -3,9 +3,27 @@
 
 #include <Arduino.h>
 #include <string.h>
+#include <time.h>
 
 #include "config.h"
 #include "lr22.h"
+
+static inline void printZatLogTimestamp(Print &out) {
+  time_t now;
+  time(&now);
+  struct tm localTime;
+  char timestamp[40];
+  if (now >= 1704067200 && localtime_r(&now, &localTime) &&
+      strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S %Z", &localTime)) {
+    out.print('[');
+    out.print(timestamp);
+    out.print(F("] [+"));
+  } else {
+    out.print(F("[uptime +"));
+  }
+  out.print((unsigned long)::millis());
+  out.print(F(" ms]"));
+}
 
 class LR22SerialPort : public LR22Port {
  public:
@@ -29,9 +47,8 @@ class LR22SerialPort : public LR22Port {
   void delay(uint32_t ms) override { ::delay(ms); }
   void log(const char *line) override {
     const bool warning = strstr(line, "no answer") || strstr(line, "failed");
-    log_.print('[');
-    log_.print((unsigned long)::millis());
-    log_.print(F(" ms] ["));
+    printZatLogTimestamp(log_);
+    log_.print(F(" ["));
     log_.print(role_);
     log_.print(warning ? F("/LR22] WARN ") : F("/LR22] INFO "));
     log_.println(line);

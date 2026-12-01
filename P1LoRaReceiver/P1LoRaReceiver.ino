@@ -26,7 +26,8 @@ static void logMessage(const char *level, const char *format, ...) {
   va_start(args, format);
   vsnprintf(message, sizeof(message), format, args);
   va_end(args);
-  Serial.printf("[%10lu ms] [RX] %-4s %s\n", (unsigned long)millis(), level, message);
+  printZatLogTimestamp(Serial);
+  Serial.printf(" [RX] %-4s %s\n", level, message);
 }
 
 #define LOG_INFO(...) logMessage("INFO", __VA_ARGS__)
@@ -102,9 +103,12 @@ static uint32_t mqttConnectAttempts = 0;
 static uint32_t mqttConnectFailures = 0;
 static uint32_t mqttDisconnects = 0;
 static uint32_t wifiDisconnects = 0;
+static uint32_t lastNtpSyncCheckMs = 0;
 static bool mqttOfflineTracking = false;
 static bool wifiOfflineTracking = false;
 static bool mqttWasConnected = false;
+static bool ntpStarted = false;
+static bool ntpSyncLogged = false;
 static bool seenPacket = false;
 static bool radioRecoveryAttempted = false;
 static bool mqttRestartAttempted = false;
@@ -928,6 +932,17 @@ static void logDiagnostics() {
            (unsigned long)packets, (unsigned long)lostPackets);
 }
 
+static void checkNtpSync() {
+  if (!ntpStarted || ntpSyncLogged || millis() - lastNtpSyncCheckMs < 1000UL) return;
+  lastNtpSyncCheckMs = millis();
+  time_t now;
+  time(&now);
+  if (now >= 1704067200) {
+    ntpSyncLogged = true;
+    LOG_INFO("NTP time synchronized; local timestamps active");
+  }
+}
+
 // ---------------------------------------------------------------------------
 
 void setup() {
@@ -989,6 +1004,9 @@ void loop() {
   if (connected != wasConnected) {
     wasConnected = connected;
     if (connected) {
+      configTzTime(LOCAL_TIMEZONE, NTP_SERVER, "time.cloudflare.com");
+      ntpStarted = true;
+      LOG_INFO("Started NTP sync using %s; local timezone rule=%s", NTP_SERVER, LOCAL_TIMEZONE);
       LOG_INFO("Wi-Fi connected IP=%s RSSI=%d dBm", WiFi.localIP().toString().c_str(), WiFi.RSSI());
     } else {
       wifiDisconnects++;
@@ -1006,5 +1024,6 @@ void loop() {
   checkRadioRecovery();
   checkMqttRecovery();
   logDiagnostics();
+  checkNtpSync();
   delay(2);
 }

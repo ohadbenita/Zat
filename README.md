@@ -214,17 +214,17 @@ Both boards log at 115200 baud (`LOG_BAUD`). On a working setup you will see lin
 
 ```text
 # transmitter
-[       510 ms] [TX] INFO LoRa P1 transmitter (DX-LR22), network 0xA101
-[      1240 ms] [TX/LR22] INFO LR22: CHANNEL=41 ok
-[      1760 ms] [TX] INFO P1 ok #12 fields=0x3FFFF P=1234W T1=12345678Wh
-[      5012 ms] [TX] INFO TX seq=13 data
+[uptime +510 ms] [TX] INFO LoRa P1 transmitter (DX-LR22), network 0xA101
+[uptime +1240 ms] [TX/LR22] INFO LR22: CHANNEL=41 ok
+[uptime +1760 ms] [TX] INFO P1 ok #12 fields=0x3FFFF P=1234W T1=12345678Wh
+[uptime +5012 ms] [TX] INFO TX seq=13 data
 
 # receiver
-[      2030 ms] [RX] INFO Wi-Fi connected IP=192.168.1.40 RSSI=-58 dBm
-[      2040 ms] [RX] INFO MQTT connect attempt #1 to 192.168.1.10:1883 (WiFi RSSI -58 dBm)
-[      2090 ms] [RX] INFO MQTT connected in 50 ms
-[      2095 ms] [RX] INFO MQTT discovery published (25 entities)
-[      5010 ms] [RX] INFO RX seq=13 fields=0x3FFFF RSSI=-62 received=13 lost=0
+[uptime +2030 ms] [RX] INFO Started NTP sync using pool.ntp.org; local timezone rule=IST-2IDT,M3.5.5/2,M10.5.0/2
+[uptime +2040 ms] [RX] INFO Wi-Fi connected IP=192.168.1.40 RSSI=-58 dBm
+[2026-12-01 17:00:00 IST] [+12040 ms] [RX] INFO MQTT connected in 50 ms
+[2026-12-01 17:00:01 IST] [+12095 ms] [RX] INFO NTP time synchronized; local timestamps active
+[2026-12-01 17:00:05 IST] [+15010 ms] [RX] INFO RX seq=13 fields=0x3FFFF RSSI=-62 received=13 lost=0
 ```
 
 ## Configuration
@@ -236,6 +236,12 @@ flag instead of editing `config.h`: `LR22_LEVEL`, `LR22_CHANNEL`, `LR22_POWER_DB
 Each sketch is built separately, so pass the same pairing flags to both builds. Other settings
 such as pins and timing remain in the files. Receiver network recovery settings can also be
 changed from its local settings page without reflashing.
+
+Receiver log timestamps switch to local wall time after NTP sync and include uptime in
+milliseconds as a monotonic reference. Before sync, the receiver logs uptime only. The default
+local timezone is Asia/Jerusalem; change `LOCAL_TIMEZONE` in `P1LoRaReceiver/config.h` for a
+different location. The transmitter keeps uptime-only timestamps because its Wi-Fi radio stays
+off.
 
 ### Radio and pairing (`config.h`, both sketches)
 
@@ -310,6 +316,10 @@ status packets while the meter is silent.
 
 Automatic restart guards are persisted in NVS to avoid reboot loops during a prolonged outage.
 All time settings are validated by the device and stored in NVS when saved.
+
+The receiver starts NTP synchronization after Wi-Fi connects, using `NTP_SERVER` from
+`P1LoRaReceiver/config.h` (`pool.ntp.org`) and `time.cloudflare.com` as a secondary server.
+Synchronization runs in the background and does not delay radio or MQTT startup.
 
 ### Receiver onboarding (stored on device)
 

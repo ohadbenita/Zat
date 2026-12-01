@@ -18,7 +18,8 @@ static void logMessage(const char *level, const char *format, ...) {
   va_start(args, format);
   vsnprintf(message, sizeof(message), format, args);
   va_end(args);
-  Serial.printf("[%10lu ms] [TX] %-4s %s\n", (unsigned long)millis(), level, message);
+  printZatLogTimestamp(Serial);
+  Serial.printf(" [TX] %-4s %s\n", level, message);
 }
 
 #define LOG_INFO(...) logMessage("INFO", __VA_ARGS__)

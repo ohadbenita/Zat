@@ -58,3 +58,11 @@
 #define MQTT_BASE_TOPIC     "p1lora"            // topics: p1lora/<network id>/...
 #define HA_DISCOVERY_PREFIX "homeassistant"
 #define HA_DEVICE_NAME      "Electricity meter" // entity ids become sensor.electricity_meter_*
+
+// Receiver log timezone (POSIX TZ syntax; default is Asia/Jerusalem including DST rules).
+#ifndef LOCAL_TIMEZONE
+#define LOCAL_TIMEZONE      "IST-2IDT,M3.5.5/2,M10.5.0/2"
+#endif
+#ifndef NTP_SERVER
+#define NTP_SERVER          "pool.ntp.org"
+#endif
