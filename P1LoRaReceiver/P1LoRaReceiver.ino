@@ -82,6 +82,8 @@ static LR22 lr22(lr22Port);
 // DRSSI on: the module appends one RSSI byte to every received packet
 static const LR22Setting LR22_SETTINGS[] = {LR22_COMMON_SETTINGS, {"DRSSI", "1", false}};
 static uint32_t lastPacketMs = 0;  // any valid packet
+static int lastRssiDbm = 0;
+static bool hasLastRssi = false;
 static uint32_t lastDataMs = 0;    // packet with meter data
 static bool meterOnline = false;
 static bool linkOn = false;
@@ -336,6 +338,13 @@ static void managementPage() {
   html += String(packets);
   html += F("</strong></div><div class='metric'><span class='metric-label'>Packets lost</span><strong class='metric-value'>");
   html += String(lostPackets);
+  html += F("</strong></div><div class='metric'><span class='metric-label'>Last LoRa RSSI</span><strong class='metric-value'>");
+  if (hasLastRssi) {
+    html += String(lastRssiDbm);
+    html += F(" dBm");
+  } else {
+    html += F("—");
+  }
   html += F("</strong></div></div><p class='hint'>Last packet: ");
   if (lastPacketMs) {
     html += String((uint32_t)(millis() - lastPacketMs) / 1000);
@@ -538,6 +547,8 @@ static void handlePacket(const P1Packet &packet, int rssi) {
   }
   lastSeq = packet.seq;
   lastPacketMs = millis();
+  hasLastRssi = rssi != 0;
+  if (hasLastRssi) lastRssiDbm = rssi;
 
   Serial.printf("RX seq=%u fields=0x%05lX RSSI=%d received=%lu lost=%lu\n", packet.seq,
                 (unsigned long)packet.reading.present, rssi, (unsigned long)packets,

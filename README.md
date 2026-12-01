@@ -221,9 +221,9 @@ the setup AP.
 
 ### Receiver page
 
-![Receiver management page showing connection status, LoRa activity, and recovery timers](assets/receiver-management-ui.png)
+![Receiver management page showing connection status, LoRa activity with the latest RSSI, and recovery timers](assets/receiver-management-ui.png)
 
-![Receiver management page at mobile width, with all content visible](assets/receiver-management-ui-mobile.png)
+![Receiver management page at mobile width, with the latest LoRa RSSI and all content visible](assets/receiver-management-ui-mobile.png)
 
 These screenshots show the page after sign-in, with illustrative status values; the mobile
 layout was checked at 390 px wide with no horizontal overflow. Open
@@ -231,7 +231,8 @@ layout was checked at 390 px wide with no horizontal overflow. Open
 management password chosen during onboarding. Reload the page to refresh its status values.
 
 - **Connections** shows Wi-Fi and MQTT status, Wi-Fi signal strength, and the receiver's IP.
-- **LoRa activity** shows received and lost packet counts and the age of the last packet.
+- **LoRa activity** shows received and lost packet counts, the last packet's RSSI in dBm, and
+  the age of the last packet. RSSI is shown as `—` until a packet with an RSSI reading arrives.
 - **Connection recovery** sets separate Wi-Fi and MQTT outage timers. Each defaults to 5 minutes;
   use 0 to disable it or choose 1–120 minutes. The MQTT timer counts only while Wi-Fi is up.
   Reboot countdowns pause during first-time setup and while a device is connected to the setup AP.
