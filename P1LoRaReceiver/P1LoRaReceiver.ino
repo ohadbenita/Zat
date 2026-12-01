@@ -59,6 +59,7 @@ static const Entity ENTITIES[] = {
     {"current_l3", "Current L3", F_CURRENT_L3, "A", "current", "measurement", 1, false},
     {"tariff", "Active Tariff", F_TARIFF, nullptr, nullptr, nullptr, 0, false},
     {"rssi", "LoRa RSSI", -1, "dBm", "signal_strength", "measurement", 0, true},
+    {"wifi_rssi", "Wi-Fi RSSI", -1, "dBm", "signal_strength", "measurement", 0, true},
     {"p1_crc_errors", "P1 CRC errors", -1, nullptr, nullptr, "total_increasing", 0, true},
     {"uptime", "Uptime", -1, "s", "duration", nullptr, 0, true},
 };
@@ -158,6 +159,13 @@ static void publishUptime() {
   publishSensorState("uptime", seconds);
 }
 
+static void publishWifiRssi() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  char value[16];
+  snprintf(value, sizeof(value), "%d", WiFi.RSSI());
+  publishSensorState("wifi_rssi", value);
+}
+
 // value / 10^decimals as text, without float rounding ("12345.678")
 static void formatFixed(char *out, size_t size, uint32_t value, uint8_t decimals) {
   char digits[16];
@@ -240,6 +248,7 @@ static void publishDiscovery() {
   publishSensorState("link", receiverState.linkOn ? "ON" : "OFF");
   publishSensorState("wifi", "online");
   publishUptime();
+  publishWifiRssi();
   Serial.println(F("MQTT discovery published"));
 }
 
@@ -695,6 +704,7 @@ static void serviceNetwork() {
     publish("meter", receiverState.meterOnline ? "online" : "offline");
     publishSensorState("link", receiverState.linkOn ? "ON" : "OFF");
     publishUptime();
+    publishWifiRssi();
   }
 }
 

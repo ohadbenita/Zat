@@ -412,6 +412,7 @@ to `homeassistant/status` and publishes discovery again when Home Assistant repo
 | `current_l1`, `current_l2`, `current_l3` | Current L1–L3 | A | current | measurement |
 | `tariff` | Active Tariff | — | — | — |
 | `rssi` | LoRa RSSI *(diagnostic)* | dBm | signal_strength | measurement |
+| `wifi_rssi` | Wi-Fi RSSI *(diagnostic)* | dBm | signal_strength | measurement |
 | `p1_crc_errors` | P1 CRC errors *(diagnostic)* | — | — | total_increasing |
 | `link` | LoRa link *(diagnostic, binary sensor)* | — | connectivity | — |
 | `wifi_link` | Wi-Fi link *(diagnostic, binary sensor)* | — | connectivity | — |
