@@ -5,7 +5,7 @@ reads the P1 port and sends every valid reading over a DX-LR22 LoRa modem. A sec
 your WiFi receives the readings and publishes them to MQTT with Home Assistant discovery.
 
 It is meant for homes where the meter is out of WiFi range (a basement, a meter cabinet,
-another building). The transmitter keeps WiFi and Bluetooth off.
+another building). The transmitter keeps WiFi and Bluetooth off by default.
 
 The Home Assistant entities keep the names used by an earlier ESPHome version of this project
 (device "Electricity meter", so `sensor.electricity_meter_power`,
@@ -57,6 +57,11 @@ new unique IDs, so while the old ones are still registered, Home Assistant names
 - **Test mode.** The transmitter can send changing mock readings, so you can test the radio
   link and Home Assistant without a meter.
 - **OTA updates.** The receiver supports Arduino OTA, with an optional password.
+- **Protected management pages.** The receiver shows WiFi/MQTT state, packet counts and
+  configurable reconnect reboot timers. The transmitter shows P1/TX status, lets you disable
+  station WiFi, and exposes its safe timing settings. Both pages use the device's network IP.
+- **Captive setup portal.** Each device can open a WPA2-protected setup AP for onboarding and
+  WiFi settings. The transmitter only enables station WiFi when selected in its UI.
 
 ## How it works
 
@@ -64,7 +69,7 @@ new unique IDs, so while the old ones are still registered, Home Assistant names
 flowchart LR
     M[Smart meter<br/>P1 port] -- "DSMR telegrams<br/>115200 8N1, inverted" --> TX[ESP32 transmitter<br/>P1LoRaTransmitter]
     TX -- UART 9600 --> L1[DX-LR22]
-    L1 -. "LoRa, 59-byte packet<br/>at most every 5 s" .-> L2[DX-LR22]
+    L1 -. "LoRa, 59-byte packet<br/>default 5 s interval" .-> L2[DX-LR22]
     L2 -- "UART 9600<br/>+ RSSI byte" --> RX[ESP32 receiver<br/>P1LoRaReceiver]
     RX -- "WiFi / MQTT<br/>HA discovery" --> HA[MQTT broker<br/>Home Assistant]
 ```
@@ -156,8 +161,8 @@ The firmware is two Arduino sketches. There is no PlatformIO project and no preb
 
 ### Requirements
 
-- Arduino IDE or `arduino-cli` with the **ESP32 Arduino core** (Espressif). The code is kept
-  C++11-compatible so it also builds on core 2.x.
+- Arduino IDE or `arduino-cli` with **ESP32 Arduino core 3.3.12 or newer** (Espressif). The
+  management pages rely on the core's patched WebServer authentication implementation.
 - The **PubSubClient** library (by Nick O'Leary), for the receiver only. `WiFi` and
   `ArduinoOTA` come with the ESP32 core.
 - An MQTT broker, such as the Mosquitto add-on in Home Assistant, with the
@@ -196,6 +201,16 @@ arduino-cli upload  --fqbn esp32:esp32:esp32 -p /dev/ttyUSB0 P1LoRaReceiver
 Later updates can be sent over WiFi with Arduino OTA, using `OTA_HOSTNAME` and
 `OTA_PASSWORD`.
 
+On first receiver boot, it opens a protected setup AP. The temporary AP password is printed to
+the serial log; set a management password (12–64 characters) and WiFi credentials in the portal.
+After joining WiFi, open the receiver's network IP for status and settings. If WiFi is lost, the
+setup AP opens after 30 seconds; hold **BOOT** for 2 seconds to open it manually.
+
+The transmitter keeps WiFi off until enabled in its UI. Hold **BOOT** for 2 seconds while it is
+running to open its protected setup AP; the temporary AP password is printed to serial. Set the
+management password, optionally configure station WiFi, then open its network IP after it joins
+the network. When station WiFi is off, hold **BOOT** again to reopen the UI through the AP.
+
 ### 4. Check the serial logs
 
 Both boards log at 115200 baud (`LOG_BAUD`). On a working setup you will see lines like:
@@ -219,12 +234,14 @@ every 30 seconds while connected.
 
 ## Configuration
 
-All settings are compile-time `#define`s. Five of them can also be overridden with a build
-flag instead of editing `config.h`: `LR22_LEVEL`, `LR22_CHANNEL`, `LR22_POWER_DBM`,
+Radio, pins, MQTT, and availability settings are compile-time `#define`s. Reboot timers on the
+receiver and selected timing settings on the transmitter can be changed from the protected UI
+and are stored in ESP32 preferences. Five build settings can be overridden with a build flag
+instead of editing `config.h`: `LR22_LEVEL`, `LR22_CHANNEL`, `LR22_POWER_DBM`,
 `NETWORK_ID` and `TEST_MODE` (transmitter only), for example `-DNETWORK_ID=0xA102`. The
 `LR22_*` values are C strings (`"3"`), so a flag must keep the quotes, e.g. `-DLR22_LEVEL=\"2\"`.
-Each sketch is built separately, so pass the same pairing flags to both builds. All other
-settings (pins, timing, MQTT, `secrets.h`) must be changed in the files.
+Each sketch is built separately, so pass the same pairing flags to both builds. Settings not
+listed under [Management settings](#management-settings) remain compile-time values.
 
 ### Radio and pairing (`config.h`, both sketches)
 
@@ -298,6 +315,16 @@ status packets while the meter is silent.
 | `MQTT_PASS` | `""` | Broker password |
 | `OTA_HOSTNAME` | `""` | Hostname for WiFi and Arduino OTA. Set a value, e.g. `p1lora-receiver`. |
 | `OTA_PASSWORD` | `""` | OTA password; `""` means no password |
+
+### Management settings
+
+- Receiver WiFi and MQTT disconnect reboot timers default to 5 minutes. Set either to 0 to
+  disable its watchdog, or choose 1–120 minutes.
+- Transmitter station WiFi is off by default. Its UI allows 1–30 second transmit periods,
+  5–300 second P1 stale thresholds, and 10–600 second status packet periods.
+- Each management page requires a 12–64 character password. Setup AP passwords are generated
+  for each portal session and printed only to the local serial log. WiFi credentials can only
+  be changed while connected to the protected setup AP.
 
 ## Home Assistant and MQTT
 
@@ -428,6 +455,8 @@ serial log. A jump of 1000 or more is treated as a transmitter restart.
   dedicated MQTT user.
 - **Set an OTA password.** With an empty `OTA_PASSWORD`, anyone on the LAN can flash new
   firmware to the receiver.
+- The management pages use the ESP32 HTTP server on the local network. Keep the device on a
+  trusted LAN and use the protected setup AP for WiFi credential changes.
 
 ## Troubleshooting
 

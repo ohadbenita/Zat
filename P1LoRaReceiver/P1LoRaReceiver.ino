@@ -4,12 +4,21 @@
 // homeassistant/configuration.yaml and dashboard.yaml work unchanged.
 #include <Arduino.h>
 #include <ArduinoOTA.h>
+#include <DNSServer.h>
 #include <PubSubClient.h>
+#include <Preferences.h>
+#include <WebServer.h>
 #include <WiFi.h>
+#include <esp_arduino_version.h>
+
+#if ESP_ARDUINO_VERSION < ESP_ARDUINO_VERSION_VAL(3, 3, 12)
+#error "The authenticated management UI requires ESP32 Arduino core 3.3.12 or newer"
+#endif
 
 #include "config.h"
 #include "lr22.h"
 #include "lr22_esp32.h"
+#include "management_logic.h"
 #include "p1_packet.h"
 #include "secrets.h"
 
@@ -57,6 +66,14 @@ static const Entity ENTITIES[] = {
 // ---------------------------------------------------------------------------
 static WiFiClient wifiClient;
 static PubSubClient mqtt(wifiClient);
+static Preferences settings;
+static DNSServer captiveDns;
+static WebServer management(80);
+static String wifiSsid;
+static String wifiPassword;
+static String adminPassword;
+static String portalPassword;
+static String csrfToken;
 static char base[32];       // p1lora/a101
 static char nodeId[24];     // p1lora_a101
 
@@ -72,6 +89,19 @@ static bool discoveryDue = true;
 static uint32_t lastMqttAttemptMs = 0;
 static uint32_t lastAvailabilityMs = 0;
 static uint32_t lastWifiDiagMs = 0;
+static uint32_t wifiDownSinceMs = 0;
+static uint32_t mqttDownSinceMs = 0;
+static uint32_t wifiLostSinceMs = 0;
+static uint32_t portalIdleSinceMs = 0;
+static uint32_t setupButtonSinceMs = 0;
+static uint16_t wifiRebootMinutes = 5;
+static uint16_t mqttRebootMinutes = 5;
+static bool wifiDownTracking = false;
+static bool mqttDownTracking = false;
+static bool portalActive = false;
+static bool managementStarted = false;
+static bool setupButtonTracking = false;
+static bool setupButtonHandled = false;
 // Availability topics are retained; republish them so HA recovers if the broker loses them
 static const uint32_t AVAILABILITY_REPUBLISH_MS = 30000;
 static uint32_t packets = 0;
@@ -175,6 +205,247 @@ static void logWifiDiagnostics() {
   const String gateway = WiFi.gatewayIP().toString();
   Serial.printf("WiFi status=%d RSSI=%d dBm IP=%s gateway=%s\n", (int)WiFi.status(),
                 WiFi.RSSI(), ip.c_str(), gateway.c_str());
+}
+
+static String newPortalPassword() {
+  char password[13];
+  for (int i = 0; i < 12; i++) {
+    password[i] = "0123456789abcdef"[esp_random() & 0x0f];
+  }
+  password[12] = '\0';
+  return String(password);
+}
+
+static bool isPortalClient() {
+  const WiFiClient client = management.client();
+  const IPAddress ip = client.remoteIP();
+  return portalActive && client.localIP() == WiFi.softAPIP() && ip[0] == 192 && ip[1] == 168 &&
+         ip[2] == 4;
+}
+
+static bool requireAdmin() {
+  if (adminPassword.length() >= 12 && management.authenticate("admin", adminPassword.c_str())) {
+    return true;
+  }
+  if (adminPassword.length() >= 12) {
+    management.requestAuthentication(DIGEST_AUTH, "Zat receiver");
+  } else {
+    management.send(403, "text/plain", "Use the protected setup access point to complete onboarding.");
+  }
+  return false;
+}
+
+static String makeCsrfToken() {
+  char token[17];
+  snprintf(token, sizeof(token), "%08lx%08lx", (unsigned long)esp_random(),
+           (unsigned long)esp_random());
+  return String(token);
+}
+
+static bool validCsrf() {
+  return csrfToken.length() == 16 && management.arg("csrf") == csrfToken;
+}
+
+static void setupPage() {
+  if (!isPortalClient()) {
+    management.send(403, "text/plain", "Wi-Fi credentials can only be changed through the protected setup access point.");
+    return;
+  }
+  csrfToken = makeCsrfToken();
+  String html = F("<!doctype html><meta name='viewport' content='width=device-width'><title>Zat receiver setup</title><h1>Zat receiver setup</h1><p>Wi-Fi and MQTT passwords are never displayed. Leave network fields blank to keep the current Wi-Fi settings.</p><form method='post' action='/setup'><input type='hidden' name='csrf' value='");
+  html += csrfToken;
+  html += F("'><label>Wi-Fi name <input name='ssid' maxlength='32'></label><br><label>Wi-Fi password <input name='wifiPassword' type='password' maxlength='64'></label><br><label>Management password (minimum 12 characters) <input name='adminPassword' type='password' minlength='12' maxlength='64'");
+  if (adminPassword.length() < 12) html += F(" required");
+  html += F(">");
+  html += F("</label><br><button>Save</button></form>");
+  management.sendHeader("Cache-Control", "no-store");
+  management.send(200, "text/html", html);
+}
+
+static void saveSetup() {
+  if (!isPortalClient()) {
+    management.send(403, "text/plain", "Use the protected setup access point to change credentials.");
+    return;
+  }
+  if (!validCsrf()) {
+    management.send(403, "text/plain", "Refresh the setup page and retry.");
+    return;
+  }
+  const String newAdminPassword = management.arg("adminPassword");
+  if ((newAdminPassword.length() > 0 && newAdminPassword.length() < 12) ||
+      newAdminPassword.length() > 64 || (adminPassword.length() < 12 && newAdminPassword.length() < 12)) {
+    management.send(400, "text/plain", "Management password must be 12 to 64 characters.");
+    return;
+  }
+  const String newSsid = management.arg("ssid");
+  if (newSsid.length() > 0) {
+    if (newSsid.length() > 32 || management.arg("wifiPassword").length() > 64) {
+      management.send(400, "text/plain", "Wi-Fi fields are too long.");
+      return;
+    }
+    wifiSsid = newSsid;
+    wifiPassword = management.arg("wifiPassword");
+  }
+  if (newAdminPassword.length() > 0) {
+    adminPassword = newAdminPassword;
+  }
+  settings.putString("admin", adminPassword);
+  if (newSsid.length() > 0) {
+    settings.putString("ssid", wifiSsid);
+    settings.putString("wifi", wifiPassword);
+    WiFi.begin(wifiSsid.c_str(), wifiPassword.c_str());
+  }
+
+  management.sendHeader("Location", "/", true);
+  management.send(303, "text/plain", "Saved. Reopen the management page.");
+}
+
+static void managementPage() {
+  if (adminPassword.length() < 12) {
+    if (isPortalClient()) setupPage();
+    else management.send(403, "text/plain", "Complete onboarding through the protected setup access point.");
+    return;
+  }
+  if (!requireAdmin()) return;
+  csrfToken = makeCsrfToken();
+  String html = F("<!doctype html><meta name='viewport' content='width=device-width'><title>Zat receiver</title><h1>Zat receiver</h1><p>Wi-Fi: ");
+  html += WiFi.status() == WL_CONNECTED ? F("connected") : F("disconnected");
+  html += F("</p><p>MQTT: ");
+  html += mqtt.connected() ? F("connected") : F("disconnected");
+  html += F("</p><p>LoRa packets: ");
+  html += String(packets);
+  html += F(" received, ");
+  html += String(lostPackets);
+  html += F(" lost. Last packet: ");
+  if (lastPacketMs) {
+    html += String((uint32_t)(millis() - lastPacketMs) / 1000);
+    html += F(" s ago");
+  } else {
+    html += F("never");
+  }
+  html += F("</p><form method='post' action='/settings'><input type='hidden' name='csrf' value='");
+  html += csrfToken;
+  html += F("'><label>Reboot after Wi-Fi loss (minutes, 0 disables) <input type='number' name='wifi' min='0' max='120' value='");
+  html += String(wifiRebootMinutes);
+  html += F("'></label><br><label>Reboot after MQTT loss (minutes, 0 disables) <input type='number' name='mqtt' min='0' max='120' value='");
+  html += String(mqttRebootMinutes);
+  html += F("'></label><br><button>Save settings</button></form><p>For Wi-Fi setup, hold BOOT for 2 seconds to open the protected setup portal.</p>");
+  management.sendHeader("Cache-Control", "no-store");
+  management.sendHeader("X-Content-Type-Options", "nosniff");
+  management.sendHeader("Referrer-Policy", "no-referrer");
+  management.send(200, "text/html", html);
+}
+
+static void saveManagementSettings() {
+  if (!requireAdmin()) return;
+  if (!validCsrf()) {
+    management.send(403, "text/plain", "Refresh the management page and retry.");
+    return;
+  }
+  uint16_t wifiMinutes, mqttMinutes;
+  if (!parseTimeoutMinutes(management.arg("wifi").c_str(), wifiMinutes) ||
+      !parseTimeoutMinutes(management.arg("mqtt").c_str(), mqttMinutes)) {
+    management.send(400, "text/plain", "Timeouts must be whole minutes from 0 to 120.");
+    return;
+  }
+  wifiRebootMinutes = wifiMinutes;
+  mqttRebootMinutes = mqttMinutes;
+  settings.putUShort("wifi_reboot", wifiMinutes);
+  settings.putUShort("mqtt_reboot", mqttMinutes);
+  csrfToken = "";
+  management.sendHeader("Location", "/", true);
+  management.send(303, "text/plain", "Saved.");
+}
+
+static void startManagement() {
+  management.on("/", HTTP_GET, managementPage);
+  management.on("/setup", HTTP_GET, setupPage);
+  management.on("/setup", HTTP_POST, saveSetup);
+  management.on("/settings", HTTP_POST, saveManagementSettings);
+  management.onNotFound([]() {
+    management.sendHeader("Location", "/", true);
+    management.send(302, "text/plain", "Open the Zat management page.");
+  });
+  management.begin();
+  managementStarted = true;
+}
+
+static void startCaptivePortal() {
+  if (portalActive) return;
+  char ssid[32];
+  snprintf(ssid, sizeof(ssid), "Zat-RX-%04X", NETWORK_ID);
+  portalPassword = newPortalPassword();
+  WiFi.mode(WIFI_AP_STA);
+  if (WiFi.softAP(ssid, portalPassword.c_str())) {
+    portalActive = true;
+    captiveDns.start(53, "*", WiFi.softAPIP());
+    Serial.printf("Setup AP %s password=%s\n", ssid, portalPassword.c_str());
+  } else {
+    Serial.println(F("Could not start setup AP"));
+  }
+}
+
+static void serviceManagement() {
+  const uint32_t now = millis();
+  if (digitalRead(0) == LOW) {
+    if (!setupButtonTracking) {
+      setupButtonTracking = true;
+      setupButtonSinceMs = now;
+      setupButtonHandled = false;
+    } else if (!setupButtonHandled && now - setupButtonSinceMs >= 2000) {
+      setupButtonHandled = true;
+      startCaptivePortal();
+    }
+  } else {
+    setupButtonTracking = false;
+    setupButtonHandled = false;
+  }
+  if (!managementStarted) startManagement();
+  if (portalActive) captiveDns.processNextRequest();
+  management.handleClient();
+  if (portalActive && adminPassword.length() >= 12 && WiFi.status() == WL_CONNECTED) {
+    if (WiFi.softAPgetStationNum() == 0) {
+      if (portalIdleSinceMs == 0) portalIdleSinceMs = millis();
+      if (millis() - portalIdleSinceMs >= 60000) {
+        captiveDns.stop();
+        WiFi.softAPdisconnect(true);
+        WiFi.mode(WIFI_STA);
+        portalActive = false;
+        portalIdleSinceMs = 0;
+      }
+    } else {
+      portalIdleSinceMs = 0;
+    }
+  }
+}
+
+static void checkNetworkWatchdogs() {
+  const uint32_t now = millis();
+  const bool wifiConnected = WiFi.status() == WL_CONNECTED;
+  const bool mqttConnected = mqtt.connected();
+  if (wifiConnected) {
+    wifiDownTracking = false;
+    mqttDownTracking = !mqttConnected;
+    if (mqttDownTracking && mqttDownSinceMs == 0) mqttDownSinceMs = now;
+    if (mqttConnected) mqttDownSinceMs = 0;
+  } else {
+    mqttDownTracking = false;
+    mqttDownSinceMs = 0;
+    if (!wifiDownTracking) wifiDownSinceMs = now;
+    wifiDownTracking = true;
+  }
+  if (portalActive &&
+      (adminPassword.length() < 12 || WiFi.softAPgetStationNum() > 0)) return;
+  if (wifiDownTracking && timeoutElapsed(now, wifiDownSinceMs, (uint32_t)wifiRebootMinutes * 60000UL)) {
+    Serial.println(F("Wi-Fi unavailable past reboot timeout; restarting"));
+    delay(50);
+    ESP.restart();
+  }
+  if (mqttDownTracking && timeoutElapsed(now, mqttDownSinceMs, (uint32_t)mqttRebootMinutes * 60000UL)) {
+    Serial.println(F("MQTT unavailable past reboot timeout; restarting"));
+    delay(50);
+    ESP.restart();
+  }
 }
 
 static void serviceNetwork() {
@@ -316,6 +587,15 @@ static void checkTimeouts() {
 
 void setup() {
   Serial.begin(LOG_BAUD);
+  pinMode(0, INPUT_PULLUP);
+  settings.begin("zat-rx", false);
+  wifiSsid = settings.getString("ssid", WIFI_SSID);
+  wifiPassword = settings.getString("wifi", WIFI_PASSWORD);
+  adminPassword = settings.getString("admin", "");
+  wifiRebootMinutes = settings.getUShort("wifi_reboot", 5);
+  mqttRebootMinutes = settings.getUShort("mqtt_reboot", 5);
+  if (wifiRebootMinutes > 120) wifiRebootMinutes = 5;
+  if (mqttRebootMinutes > 120) mqttRebootMinutes = 5;
   snprintf(base, sizeof(base), MQTT_BASE_TOPIC "/%04x", NETWORK_ID);
   snprintf(nodeId, sizeof(nodeId), MQTT_BASE_TOPIC "_%04x", NETWORK_ID);
   Serial.printf("\nLoRa P1 receiver (DX-LR22), network 0x%04X, topics %s/...\n", NETWORK_ID,
@@ -333,15 +613,20 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(OTA_HOSTNAME);
   WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  WiFi.begin(wifiSsid.c_str(), wifiPassword.c_str());
 
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  // Bound TCP connection setup separately from PubSubClient's CONNACK read timeout.
+  wifiClient.setConnectionTimeout(2000);
+  mqtt.setSocketTimeout(2);
   mqtt.setBufferSize(1024);  // discovery payloads are ~600 bytes
   mqtt.setCallback(onMqttMessage);
 
   ArduinoOTA.setHostname(OTA_HOSTNAME);
   if (strlen(OTA_PASSWORD) > 0) ArduinoOTA.setPassword(OTA_PASSWORD);
   ArduinoOTA.begin();
+  startManagement();
+  if (adminPassword.length() < 12) startCaptivePortal();
 }
 
 void loop() {
@@ -357,6 +642,12 @@ void loop() {
       Serial.println(F("WiFi disconnected"));
     }
   }
+  if (connected) {
+    wifiLostSinceMs = 0;
+  } else {
+    if (wifiLostSinceMs == 0) wifiLostSinceMs = millis();
+    if (!portalActive && millis() - wifiLostSinceMs >= 30000) startCaptivePortal();
+  }
   if (connected && millis() - lastWifiDiagMs >= 30000) {
     lastWifiDiagMs = millis();
     logWifiDiagnostics();
@@ -364,7 +655,9 @@ void loop() {
 
   ArduinoOTA.handle();
   serviceRadio();
+  serviceManagement();
   serviceNetwork();
   checkTimeouts();
+  checkNetworkWatchdogs();
   delay(2);
 }
