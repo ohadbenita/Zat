@@ -412,7 +412,7 @@ to `homeassistant/status` and publishes discovery again when Home Assistant repo
 | `link` | LoRa link *(diagnostic, binary sensor)* | — | connectivity | — |
 | `wifi_link` | Wi-Fi link *(diagnostic, binary sensor)* | — | connectivity | — |
 | `mqtt_link` | MQTT link *(diagnostic, binary sensor)* | — | connectivity | — |
-| `uptime` | Uptime *(diagnostic)* | s | duration | — |
+| `uptime` | Uptime *(diagnostic)* | s | duration | measurement |
 
 The meter entities are available only while both `bridge` and `meter` are `online`. The `Wi-Fi`
 entity depends on `bridge` and reports Wi-Fi state while MQTT is available; if MQTT disconnects,
@@ -420,8 +420,9 @@ Home Assistant marks it unavailable because the receiver can no longer report ov
 `MQTT` entity reflects the `bridge` Last Will. Other diagnostic entities depend only on `bridge`,
 so you can still see RSSI and link state when the meter is silent. `Energy Total` and
 `Export Total` are only published when all three tariff values are present.
-The uptime sensor reports seconds since boot and is refreshed every 30 seconds; the management
-page formats the same value as days, hours, minutes, and seconds.
+The uptime sensor reports numeric seconds since boot and is refreshed every 30 seconds. Its
+`measurement` state class enables Home Assistant statistics; the value resets when the receiver
+reboots. The management page formats the same value as days, hours, minutes, and seconds.
 
 For the Home Assistant **Energy dashboard**, use `Energy Total` as grid consumption and
 `Export Total` as return to grid. You can also add the per-tariff sensors separately.
