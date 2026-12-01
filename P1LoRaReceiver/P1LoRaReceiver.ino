@@ -10,6 +10,7 @@
 #include <WebServer.h>
 #include <WiFi.h>
 #include <esp_arduino_version.h>
+#include <esp_timer.h>
 
 #if ESP_ARDUINO_VERSION < ESP_ARDUINO_VERSION_VAL(3, 3, 12)
 #error "The authenticated management UI requires ESP32 Arduino core 3.3.12 or newer"
@@ -58,6 +59,7 @@ static const Entity ENTITIES[] = {
     {"tariff", "Active Tariff", F_TARIFF, nullptr, nullptr, nullptr, 0, false},
     {"rssi", "LoRa RSSI", -1, "dBm", "signal_strength", "measurement", 0, true},
     {"p1_crc_errors", "P1 CRC errors", -1, nullptr, nullptr, "total_increasing", 0, true},
+    {"uptime", "Uptime", -1, "s", "duration", nullptr, 0, true},
 };
 
 // ---------------------------------------------------------------------------
@@ -127,6 +129,13 @@ static void publish(const char *suffix, const char *payload) {
   char t[64];
   topic(t, sizeof(t), suffix);
   mqtt.publish(t, payload, true);  // retained: HA gets the last values after a restart
+}
+
+static void publishUptime() {
+  char seconds[24];
+  snprintf(seconds, sizeof(seconds), "%llu",
+           (unsigned long long)(esp_timer_get_time() / 1000000ULL));
+  publish("uptime", seconds);
 }
 
 // value / 10^decimals as text, without float rounding ("12345.678")
@@ -216,6 +225,7 @@ static void publishDiscovery() {
   publish("meter", meterOnline ? "online" : "offline");
   publish("link", linkOn ? "ON" : "OFF");
   publish("wifi", "online");
+  publishUptime();
   Serial.println(F("MQTT discovery published"));
 }
 
@@ -459,7 +469,11 @@ static void managementPage() {
   }
   html += F("</strong></div><div class='metric'><span class='metric-label'>Network IP</span><strong class='metric-value'>");
   html += wifiConnected ? WiFi.localIP().toString() : String(F("Not connected"));
-  html += F("</strong></div></div></section><section class='card'><h2>LoRa activity</h2><div class='grid'><div class='metric'><span class='metric-label'>Packets received</span><strong class='metric-value'>");
+  char uptimeText[32];
+  formatUptime(uptimeText, sizeof(uptimeText), esp_timer_get_time() / 1000000ULL);
+  html += F("</strong></div></div><p class='hint'>Uptime: ");
+  html += uptimeText;
+  html += F("</p></section><section class='card'><h2>LoRa activity</h2><div class='grid'><div class='metric'><span class='metric-label'>Packets received</span><strong class='metric-value'>");
   html += String(packets);
   html += F("</strong></div><div class='metric'><span class='metric-label'>Packets lost</span><strong class='metric-value'>");
   html += String(lostPackets);
@@ -645,6 +659,7 @@ static void serviceNetwork() {
     publish("wifi", "online");
     publish("meter", meterOnline ? "online" : "offline");
     publish("link", linkOn ? "ON" : "OFF");
+    publishUptime();
   }
 }
 

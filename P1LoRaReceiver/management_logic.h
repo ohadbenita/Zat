@@ -1,6 +1,8 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 template <typename Token>
 static inline void keepCsrfToken(Token &current, const Token &candidate) {
@@ -16,6 +18,12 @@ template <typename Value>
 static inline Value passwordAfterEdit(const Value &saved, const Value &entered, bool clear) {
   if (clear) return Value();
   return entered.length() == 0 ? saved : entered;
+}
+
+static inline void formatUptime(char *out, size_t size, uint64_t seconds) {
+  snprintf(out, size, "%llud %02u:%02u:%02u", (unsigned long long)(seconds / 86400),
+           (unsigned)((seconds / 3600) % 24), (unsigned)((seconds / 60) % 60),
+           (unsigned)(seconds % 60));
 }
 
 static inline bool timeoutElapsed(uint32_t now, uint32_t since, uint32_t timeoutMs) {

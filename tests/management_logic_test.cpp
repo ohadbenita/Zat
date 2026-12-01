@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include <string>
+#include <string.h>
 
 #include "../P1LoRaReceiver/management_logic.h"
 
@@ -39,4 +40,12 @@ int main() {
   assert(passwordAfterEdit(std::string("saved"), std::string(), false) == "saved");
   assert(passwordAfterEdit(std::string("saved"), std::string("new"), false) == "new");
   assert(passwordAfterEdit(std::string("saved"), std::string("new"), true).empty());
+
+  char uptime[32];
+  formatUptime(uptime, sizeof(uptime), 0);
+  assert(strcmp(uptime, "0d 00:00:00") == 0);
+  formatUptime(uptime, sizeof(uptime), 90061);
+  assert(strcmp(uptime, "1d 01:01:01") == 0);
+  formatUptime(uptime, sizeof(uptime), (uint64_t)50 * 86400 + 1);
+  assert(strcmp(uptime, "50d 00:00:01") == 0);
 }

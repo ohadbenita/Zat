@@ -47,7 +47,7 @@ new unique IDs, so while the old ones are still registered, Home Assistant names
   network ID, so several transmitter/receiver pairs can share a channel.
 - **Sets up the modem by itself.** At every boot, each ESP32 puts its DX-LR22 into AT mode,
   reads every setting and changes only the ones that differ from `config.h`.
-- **Home Assistant MQTT discovery.** 22 meter/diagnostic sensors plus LoRa, Wi-Fi, and MQTT
+- **Home Assistant MQTT discovery.** 23 meter/diagnostic sensors plus LoRa, Wi-Fi, and MQTT
   connectivity sensors, with retained states. Discovery is sent again when Home Assistant restarts.
 - **Availability tracking:**
   - Meter entities become unavailable when no meter data arrives for 20 s.
@@ -222,7 +222,7 @@ the setup AP.
 
 ### Receiver page
 
-![Receiver management page showing connection status, LoRa activity, Wi-Fi and MQTT settings, and OTA configuration](assets/receiver-management-ui.png)
+![Receiver management page showing connection status, uptime, LoRa activity, Wi-Fi and MQTT settings, and OTA configuration](assets/receiver-management-ui.png)
 
 ![Receiver management page at mobile width, showing the settings form without horizontal clipping](assets/receiver-management-ui-mobile.png)
 
@@ -237,6 +237,7 @@ ESP32 preferences are preserved. MQTT and OTA values previously compiled into fi
 imported; enter those values in this page.
 
 - **Connections** shows Wi-Fi and MQTT status, Wi-Fi signal strength, and the receiver's IP.
+- **Uptime** shows time since the receiver booted and is published to Home Assistant every 30 seconds.
 - **LoRa activity** shows received and lost packet counts, the last packet's RSSI in dBm, and
   the age of the last packet. RSSI is shown as `—` until a packet with an RSSI reading arrives.
 - **Connection recovery** sets separate Wi-Fi and MQTT outage timers. Each defaults to 5 minutes;
@@ -385,6 +386,7 @@ Assistant gets the last values after a restart.
 | `p1lora/a101/wifi` | `online` / `offline` | Receiver Wi-Fi status, reported while MQTT is available |
 | `p1lora/a101/meter` | `online` / `offline` | Meter data received in the last `METER_TIMEOUT_MS` |
 | `p1lora/a101/link` | `ON` / `OFF` | Any packet received in the last `LINK_TIMEOUT_MS` |
+| `p1lora/a101/uptime` | seconds | Time since the receiver booted; refreshed every 30 seconds |
 | `p1lora/a101/<key>` | number | One topic per entity below |
 
 Discovery configs go to `homeassistant/sensor/p1lora_a101/<key>/config` and
@@ -410,6 +412,7 @@ to `homeassistant/status` and publishes discovery again when Home Assistant repo
 | `link` | LoRa link *(diagnostic, binary sensor)* | — | connectivity | — |
 | `wifi_link` | Wi-Fi link *(diagnostic, binary sensor)* | — | connectivity | — |
 | `mqtt_link` | MQTT link *(diagnostic, binary sensor)* | — | connectivity | — |
+| `uptime` | Uptime *(diagnostic)* | s | duration | — |
 
 The meter entities are available only while both `bridge` and `meter` are `online`. The `Wi-Fi`
 entity depends on `bridge` and reports Wi-Fi state while MQTT is available; if MQTT disconnects,
@@ -417,6 +420,8 @@ Home Assistant marks it unavailable because the receiver can no longer report ov
 `MQTT` entity reflects the `bridge` Last Will. Other diagnostic entities depend only on `bridge`,
 so you can still see RSSI and link state when the meter is silent. `Energy Total` and
 `Export Total` are only published when all three tariff values are present.
+The uptime sensor reports seconds since boot and is refreshed every 30 seconds; the management
+page formats the same value as days, hours, minutes, and seconds.
 
 For the Home Assistant **Energy dashboard**, use `Energy Total` as grid consumption and
 `Export Total` as return to grid. You can also add the per-tariff sensors separately.
