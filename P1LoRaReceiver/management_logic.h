@@ -18,3 +18,39 @@ static inline bool parseTimeoutMinutes(const char *text, uint16_t &minutes) {
   minutes = parsed;
   return true;
 }
+
+static inline bool parseMqttPort(const char *text, uint16_t &port) {
+  if (!text || !*text) return false;
+  uint32_t parsed = 0;
+  for (const char *p = text; *p; p++) {
+    if (*p < '0' || *p > '9') return false;
+    const uint32_t digit = (uint32_t)(*p - '0');
+    if (parsed > (65535U - digit) / 10U) return false;
+    parsed = parsed * 10U + digit;
+  }
+  if (parsed == 0) return false;
+  port = (uint16_t)parsed;
+  return true;
+}
+
+static inline bool validHost(const char *text, uint16_t maxLength) {
+  if (!text) return false;
+  uint16_t length = 0;
+  for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
+    if (*p <= 32 || *p >= 127 || *p == '/' || *p == '\\' || *p == '?' || *p == '#') return false;
+    if (++length > maxLength) return false;
+  }
+  return true;
+}
+
+static inline bool validOtaHostname(const char *text) {
+  if (!text || !*text) return false;
+  uint8_t length = 0;
+  for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
+    const bool alphaNumeric = (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+                              (*p >= '0' && *p <= '9');
+    if (!alphaNumeric && *p != '-' && *p != '.') return false;
+    if (++length > 32) return false;
+  }
+  return true;
+}

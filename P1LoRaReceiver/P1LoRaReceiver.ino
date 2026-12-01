@@ -20,7 +20,6 @@
 #include "lr22_esp32.h"
 #include "management_logic.h"
 #include "p1_packet.h"
-#include "secrets.h"
 
 // ---------------------------------------------------------------------------
 // Entities
@@ -73,6 +72,12 @@ static const char SETUP_AP_PASSWORD[] = "Zat-Setup-2026!";
 static String wifiSsid;
 static String wifiPassword;
 static String adminPassword;
+static String mqttHost;
+static uint16_t mqttPort = 1883;
+static String mqttUser;
+static String mqttPassword;
+static String otaHostname;
+static String otaPassword;
 static String csrfToken;
 static char base[32];       // p1lora/a101
 static char nodeId[24];     // p1lora_a101
@@ -102,6 +107,7 @@ static bool wifiDownTracking = false;
 static bool mqttDownTracking = false;
 static bool portalActive = false;
 static bool managementStarted = false;
+static bool otaStarted = false;
 static bool setupButtonTracking = false;
 static bool setupButtonHandled = false;
 // Availability topics are retained; republish them so HA recovers if the broker loses them
@@ -240,7 +246,49 @@ static bool validCsrf() {
 }
 
 static void appendManagementStyles(String &html) {
-  html += F("<style>:root{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#1d2b36;background:#f4f7f9;color-scheme:light}*{box-sizing:border-box}body{margin:0;padding:28px 16px}main{max-width:760px;margin:0 auto}.eyebrow{font-size:11px;font-weight:700;letter-spacing:.12em;color:#487a73;margin:0 0 8px}h1{font-size:27px;line-height:1.2;margin:0}.intro{margin:9px 0 0;color:#61717c;line-height:1.5}.card{background:#fff;border:1px solid #dbe3e7;border-radius:12px;padding:20px;margin:16px 0;box-shadow:0 4px 14px #18323d0a}h2{font-size:16px;margin:0 0 14px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.metric{padding:12px;background:#f7f9fa;border-radius:8px}.metric-label{display:block;color:#60717a;font-size:12px;margin-bottom:5px}.metric-value{display:block;font-size:18px;font-weight:650;overflow-wrap:anywhere}.hint{font-size:13px;line-height:1.5;color:#64737c;margin:10px 0 0}.field{display:block;font-size:14px;font-weight:600;margin:14px 0}.field small{display:block;font-size:12px;font-weight:400;color:#64737c;margin-top:5px}input{width:100%;max-width:360px;display:block;margin-top:6px;padding:10px 11px;border:1px solid #bdcbd0;border-radius:7px;background:white;color:inherit;font:inherit}input:focus{outline:2px solid #3a8d82;outline-offset:1px}.check{display:flex;align-items:center;gap:9px}.check input{width:16px;margin:0}button{border:0;border-radius:7px;padding:10px 15px;background:#256f68;color:white;font:inherit;font-weight:650;cursor:pointer}button:hover{background:#1b5a55}a{color:#17695f}@media(max-width:480px){body{padding:20px 12px}.card{padding:16px}h1{font-size:24px}}</style>");
+  html += F("<style>:root{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#1d2b36;background:#f4f7f9;color-scheme:light}*{box-sizing:border-box}body{margin:0;padding:28px 16px}main{max-width:760px;margin:0 auto}.eyebrow{font-size:11px;font-weight:700;letter-spacing:.12em;color:#487a73;margin:0 0 8px}h1{font-size:27px;line-height:1.2;margin:0}.intro{margin:9px 0 0;color:#61717c;line-height:1.5}.card{background:#fff;border:1px solid #dbe3e7;border-radius:12px;padding:20px;margin:16px 0;box-shadow:0 4px 14px #18323d0a}h2{font-size:16px;margin:0 0 14px}h3{font-size:14px;margin:22px 0 6px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.metric{padding:12px;background:#f7f9fa;border-radius:8px}.metric-label{display:block;color:#60717a;font-size:12px;margin-bottom:5px}.metric-value{display:block;font-size:18px;font-weight:650;overflow-wrap:anywhere}.hint{font-size:13px;line-height:1.5;color:#64737c;margin:10px 0 0}.field{display:block;font-size:14px;font-weight:600;margin:14px 0}.field small{display:block;font-size:12px;font-weight:400;color:#64737c;margin-top:5px}input{width:100%;max-width:360px;display:block;margin-top:6px;padding:10px 11px;border:1px solid #bdcbd0;border-radius:7px;background:white;color:inherit;font:inherit}input:focus{outline:2px solid #3a8d82;outline-offset:1px}.check{display:flex;align-items:center;gap:9px}.check input{width:16px;margin:0}button{border:0;border-radius:7px;padding:10px 15px;background:#256f68;color:white;font:inherit;font-weight:650;cursor:pointer}button:hover{background:#1b5a55}a{color:#17695f}@media(max-width:480px){body{padding:20px 12px}.card{padding:16px}h1{font-size:24px}}</style>");
+}
+
+static void appendHtmlEscaped(String &html, const String &value) {
+  for (size_t i = 0; i < value.length(); i++) {
+    switch (value[i]) {
+      case '&': html += F("&amp;"); break;
+      case '<': html += F("&lt;"); break;
+      case '>': html += F("&gt;"); break;
+      case '"': html += F("&quot;"); break;
+      case '\'': html += F("&#39;"); break;
+      default: html += value[i]; break;
+    }
+  }
+}
+
+static void appendConfigurationForm(String &html, bool onboarding) {
+  html += F("<form method='post' action='/config'><input type='hidden' name='csrf' value='");
+  html += csrfToken;
+  html += F("'><h3>Wi-Fi</h3><label class='field'>Network name<input name='ssid' maxlength='32' value='");
+  appendHtmlEscaped(html, wifiSsid);
+  html += F("'><small>Leave blank to disable Wi-Fi. Changing networks with a blank password selects an open network.</small></label><label class='field'>Wi-Fi password<input type='password' name='wifiPassword' maxlength='64' autocomplete='new-password'><small>Leave blank to keep the saved password.</small></label><label class='field check'><input type='checkbox' name='clearWifiPassword' value='1'>Clear saved Wi-Fi password</label>");
+  html += F("<h3>MQTT broker</h3><label class='field'>Host or IP<input name='mqttHost' maxlength='253' value='");
+  appendHtmlEscaped(html, mqttHost);
+  html += F("'><small>Leave blank to disable MQTT.</small></label><label class='field'>Port<input type='number' name='mqttPort' min='1' max='65535' value='");
+  html += String(mqttPort);
+  html += F("'></label><label class='field'>Username<input name='mqttUser' maxlength='64' value='");
+  appendHtmlEscaped(html, mqttUser);
+  html += F("'><small>Leave blank for anonymous broker access.</small></label><label class='field'>Password<input type='password' name='mqttPassword' maxlength='64' autocomplete='new-password'><small>Leave blank to keep it; use the checkbox to clear it.</small></label><label class='field check'><input type='checkbox' name='clearMqttPassword' value='1'>Clear saved MQTT password</label>");
+  html += F("<h3>Arduino OTA</h3><label class='field'>OTA hostname<input name='otaHostname' maxlength='32' value='");
+  appendHtmlEscaped(html, otaHostname);
+  html += F("'></label><label class='field'>OTA password<input type='password' name='otaPassword' minlength='12' maxlength='64' autocomplete='new-password'><small>Set 12–64 characters to enable OTA; leave blank to keep it.</small></label><label class='field check'><input type='checkbox' name='clearOtaPassword' value='1'>Clear password and disable OTA</label>");
+  html += F("<h3>Management login</h3><label class='field'>Admin password<input type='password' name='adminPassword' minlength='12' maxlength='64' autocomplete='new-password'");
+  if (onboarding) html += F(" required");
+  html += onboarding ? F("><small>Required; use 12–64 characters.</small></label>")
+                    : F("><small>Leave blank to keep the current password.</small></label>");
+  html += F("<button>Save configuration</button></form>");
+}
+
+static String defaultOtaHostname() {
+  char hostname[24];
+  snprintf(hostname, sizeof(hostname), "zat-rx-%04x", NETWORK_ID);
+  return String(hostname);
 }
 
 static void setupPage() {
@@ -251,25 +299,18 @@ static void setupPage() {
   csrfToken = makeCsrfToken();
   String html = F("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Zat receiver setup</title>");
   appendManagementStyles(html);
-  html += F("<body><main><header><p class='eyebrow'>ZAT / RECEIVER</p><h1>Receiver setup</h1><p class='intro'>Configure Wi-Fi and choose a password for the management page.</p></header><section class='card'><form method='post' action='/setup'><input type='hidden' name='csrf' value='");
-  html += csrfToken;
-  html += F("'><label class='field'>Wi-Fi network name<input name='ssid' maxlength='32'><small>Leave the name blank to keep the current Wi-Fi settings.</small></label><label class='field'>Wi-Fi password<input name='wifiPassword' type='password' maxlength='64'></label><label class='field'>Management password<input name='adminPassword' type='password' minlength='12' maxlength='64'");
-  if (adminPassword.length() < 12) html += F(" required");
-  html += F(">");
-  html += adminPassword.length() < 12 ? F("<small>Required; use 12–64 characters.</small>")
-                                    : F("<small>Use 12–64 characters. Leave blank to keep the current password.</small>");
-  html += F("</label><button>Save setup</button></form></section></main></body></html>");
+  html += F("<body><main><header><p class='eyebrow'>ZAT / RECEIVER</p><h1>Receiver setup</h1><p class='intro'>Configure Wi-Fi, MQTT, OTA, and the management login.</p></header><section class='card'><h2>Device configuration</h2>");
+  appendConfigurationForm(html, adminPassword.length() < 12);
+  html += F("</section></main></body></html>");
   management.sendHeader("Cache-Control", "no-store");
   management.send(200, "text/html", html);
 }
 
-static void saveSetup() {
-  if (!isPortalClient()) {
-    management.send(403, "text/plain", "Use the protected setup access point to change credentials.");
-    return;
-  }
+static void saveConfiguration() {
+  const bool portalClient = isPortalClient();
+  if (!portalClient && !requireAdmin()) return;
   if (!validCsrf()) {
-    management.send(403, "text/plain", "Refresh the setup page and retry.");
+    management.send(403, "text/plain", "Refresh the page and retry.");
     return;
   }
   const String newAdminPassword = management.arg("adminPassword");
@@ -279,26 +320,62 @@ static void saveSetup() {
     return;
   }
   const String newSsid = management.arg("ssid");
-  if (newSsid.length() > 0) {
-    if (newSsid.length() > 32 || management.arg("wifiPassword").length() > 64) {
-      management.send(400, "text/plain", "Wi-Fi fields are too long.");
-      return;
-    }
-    wifiSsid = newSsid;
-    wifiPassword = management.arg("wifiPassword");
+  const String enteredWifiPassword = management.arg("wifiPassword");
+  const String newMqttHost = management.arg("mqttHost");
+  const String newMqttUser = management.arg("mqttUser");
+  const String enteredMqttPassword = management.arg("mqttPassword");
+  String newOtaHostname = management.arg("otaHostname");
+  const String enteredOtaPassword = management.arg("otaPassword");
+  uint16_t newMqttPort;
+  if (newSsid.length() > 32 || enteredWifiPassword.length() > 64 ||
+      newMqttUser.length() > 64 || enteredMqttPassword.length() > 64 ||
+      !validHost(newMqttHost.c_str(), 253) ||
+      !parseMqttPort(management.arg("mqttPort").c_str(), newMqttPort)) {
+    management.send(400, "text/plain", "Check Wi-Fi and MQTT fields and limits.");
+    return;
   }
+  if (newOtaHostname.length() == 0) newOtaHostname = defaultOtaHostname();
+  if (!validOtaHostname(newOtaHostname.c_str()) || enteredOtaPassword.length() > 64 ||
+      (enteredOtaPassword.length() > 0 && enteredOtaPassword.length() < 12)) {
+    management.send(400, "text/plain", "OTA hostname is invalid or OTA password must be 12 to 64 characters.");
+    return;
+  }
+
+  const bool ssidChanged = newSsid != wifiSsid;
+  if (newSsid.length() == 0 || management.hasArg("clearWifiPassword")) {
+    wifiPassword = "";
+  } else if (enteredWifiPassword.length() > 0) {
+    wifiPassword = enteredWifiPassword;
+  } else if (ssidChanged) {
+    wifiPassword = "";
+  }
+  wifiSsid = newSsid;
   if (newAdminPassword.length() > 0) {
     adminPassword = newAdminPassword;
   }
-  settings.putString("admin", adminPassword);
-  if (newSsid.length() > 0) {
-    settings.putString("ssid", wifiSsid);
-    settings.putString("wifi", wifiPassword);
-    WiFi.begin(wifiSsid.c_str(), wifiPassword.c_str());
-  }
+  mqttHost = newMqttHost;
+  mqttPort = newMqttPort;
+  mqttUser = newMqttUser;
+  if (management.hasArg("clearMqttPassword")) mqttPassword = "";
+  else if (enteredMqttPassword.length() > 0) mqttPassword = enteredMqttPassword;
+  otaHostname = newOtaHostname;
+  if (management.hasArg("clearOtaPassword")) otaPassword = "";
+  else if (enteredOtaPassword.length() > 0) otaPassword = enteredOtaPassword;
 
-  management.sendHeader("Location", "/", true);
-  management.send(303, "text/plain", "Saved. Reopen the management page.");
+  settings.putString("ssid", wifiSsid);
+  settings.putString("wifi", wifiPassword);
+  settings.putString("admin", adminPassword);
+  settings.putString("mqtt_host", mqttHost);
+  settings.putUShort("mqtt_port", mqttPort);
+  settings.putString("mqtt_user", mqttUser);
+  settings.putString("mqtt_pass", mqttPassword);
+  settings.putString("ota_host", otaHostname);
+  settings.putString("ota_pass", otaPassword);
+
+  management.sendHeader("Cache-Control", "no-store");
+  management.send(200, "text/plain", "Configuration saved. Receiver restarting.");
+  delay(250);
+  ESP.restart();
 }
 
 static void managementPage() {
@@ -315,7 +392,8 @@ static void managementPage() {
   html += F("<body><main><header><p class='eyebrow'>ZAT / RECEIVER</p><h1>Receiver status</h1><p class='intro'>Connection health, LoRa activity, and recovery settings.</p></header><section class='card'><h2>Connections</h2><div class='grid'><div class='metric'><span class='metric-label'>Wi-Fi</span><strong class='metric-value'>");
   html += wifiConnected ? F("Connected") : F("Disconnected");
   html += F("</strong></div><div class='metric'><span class='metric-label'>MQTT</span><strong class='metric-value'>");
-  html += mqtt.connected() ? F("Connected") : F("Disconnected");
+  if (mqttHost.length() == 0) html += F("Not configured");
+  else html += mqtt.connected() ? F("Connected") : F("Disconnected");
   html += F("</strong></div><div class='metric'><span class='metric-label'>Wi-Fi signal</span><strong class='metric-value'>");
   if (wifiConnected) {
     html += String(WiFi.RSSI());
@@ -343,13 +421,15 @@ static void managementPage() {
   } else {
     html += F("never");
   }
-  html += F("</p></section><section class='card'><h2>Connection recovery</h2><p class='hint'>Restart the receiver after a sustained Wi-Fi or MQTT outage. Set a timer to 0 to disable it.</p><form method='post' action='/settings'><input type='hidden' name='csrf' value='");
+  html += F("</p></section><section class='card'><h2>Device configuration</h2><p class='hint'>Passwords are never shown. Form submissions use HTTP without TLS; use only on a trusted network. Saving configuration restarts the receiver.</p>");
+  appendConfigurationForm(html, false);
+  html += F("</section><section class='card'><h2>Connection recovery</h2><p class='hint'>Restart the receiver after a sustained Wi-Fi or configured MQTT outage. Set a timer to 0 to disable it.</p><form method='post' action='/settings'><input type='hidden' name='csrf' value='");
   html += csrfToken;
   html += F("'><label class='field'>Wi-Fi outage<input type='number' name='wifi' min='0' max='120' value='");
   html += String(wifiRebootMinutes);
   html += F("'><small>Minutes before restart; 0 disables this timer.</small></label><label class='field'>MQTT outage<input type='number' name='mqtt' min='0' max='120' value='");
   html += String(mqttRebootMinutes);
-  html += F("'><small>Minutes before restart; 0 disables this timer.</small></label><button>Save settings</button></form></section><p class='hint'>For Wi-Fi setup, hold BOOT for 2 seconds to open the protected setup portal.</p></main></body></html>");
+  html += F("'><small>Minutes before restart; 0 disables this timer.</small></label><button>Save settings</button></form></section><p class='hint'>If the receiver is offline, hold BOOT for 2 seconds to open the setup portal.</p></main></body></html>");
   management.sendHeader("Cache-Control", "no-store");
   management.sendHeader("X-Content-Type-Options", "nosniff");
   management.sendHeader("Referrer-Policy", "no-referrer");
@@ -380,7 +460,7 @@ static void saveManagementSettings() {
 static void startManagement() {
   management.on("/", HTTP_GET, managementPage);
   management.on("/setup", HTTP_GET, setupPage);
-  management.on("/setup", HTTP_POST, saveSetup);
+  management.on("/config", HTTP_POST, saveConfiguration);
   management.on("/settings", HTTP_POST, saveManagementSettings);
   management.onNotFound([]() {
     management.sendHeader("Location", "/", true);
@@ -440,13 +520,20 @@ static void serviceManagement() {
 
 static void checkNetworkWatchdogs() {
   const uint32_t now = millis();
+  if (wifiSsid.length() == 0) {
+    wifiDownTracking = false;
+    mqttDownTracking = false;
+    wifiDownSinceMs = 0;
+    mqttDownSinceMs = 0;
+    return;
+  }
   const bool wifiConnected = WiFi.status() == WL_CONNECTED;
-  const bool mqttConnected = mqtt.connected();
+  const bool mqttConfigured = mqttHost.length() > 0;
   if (wifiConnected) {
     wifiDownTracking = false;
-    mqttDownTracking = !mqttConnected;
+    mqttDownTracking = mqttConfigured && !mqtt.connected();
     if (mqttDownTracking && mqttDownSinceMs == 0) mqttDownSinceMs = now;
-    if (mqttConnected) mqttDownSinceMs = 0;
+    if (!mqttDownTracking) mqttDownSinceMs = 0;
   } else {
     mqttDownTracking = false;
     mqttDownSinceMs = 0;
@@ -468,14 +555,18 @@ static void checkNetworkWatchdogs() {
 }
 
 static void serviceNetwork() {
-  if (WiFi.status() != WL_CONNECTED) return;  // WiFi reconnects by itself
+  if (WiFi.status() != WL_CONNECTED || mqttHost.length() == 0) return;  // Wi-Fi reconnects by itself
   if (!mqtt.connected()) {
     if (millis() - lastMqttAttemptMs < 5000 && lastMqttAttemptMs != 0) return;
     lastMqttAttemptMs = millis();
     char will[64];
     topic(will, sizeof(will), "bridge");
     Serial.print(F("MQTT connecting... "));
-    if (mqtt.connect(nodeId, MQTT_USER, MQTT_PASS, will, 0, true, "offline")) {
+    const bool connected = mqttUser.length() == 0 && mqttPassword.length() == 0
+                               ? mqtt.connect(nodeId, will, 0, true, "offline")
+                               : mqtt.connect(nodeId, mqttUser.c_str(), mqttPassword.c_str(), will,
+                                              0, true, "offline");
+    if (connected) {
       Serial.println(F("ok"));
       publish("bridge", "online");
       mqtt.subscribe(HA_DISCOVERY_PREFIX "/status");
@@ -610,9 +701,17 @@ void setup() {
   Serial.begin(LOG_BAUD);
   pinMode(0, INPUT_PULLUP);
   settings.begin("zat-rx", false);
-  wifiSsid = settings.getString("ssid", WIFI_SSID);
-  wifiPassword = settings.getString("wifi", WIFI_PASSWORD);
+  wifiSsid = settings.getString("ssid", "");
+  wifiPassword = settings.getString("wifi", "");
   adminPassword = settings.getString("admin", "");
+  mqttHost = settings.getString("mqtt_host", "");
+  mqttPort = settings.getUShort("mqtt_port", 1883);
+  mqttUser = settings.getString("mqtt_user", "");
+  mqttPassword = settings.getString("mqtt_pass", "");
+  otaHostname = settings.getString("ota_host", defaultOtaHostname());
+  if (otaHostname.length() == 0) otaHostname = defaultOtaHostname();
+  otaPassword = settings.getString("ota_pass", "");
+  if (mqttPort == 0) mqttPort = 1883;
   wifiRebootMinutes = settings.getUShort("wifi_reboot", 5);
   mqttRebootMinutes = settings.getUShort("mqtt_reboot", 5);
   if (wifiRebootMinutes > 120) wifiRebootMinutes = 5;
@@ -632,22 +731,27 @@ void setup() {
   }
 
   WiFi.mode(WIFI_STA);
-  WiFi.setHostname(OTA_HOSTNAME);
+  WiFi.setHostname(otaHostname.c_str());
   WiFi.setAutoReconnect(true);
-  WiFi.begin(wifiSsid.c_str(), wifiPassword.c_str());
+  if (wifiSsid.length() > 0) WiFi.begin(wifiSsid.c_str(), wifiPassword.c_str());
 
-  mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  mqtt.setServer(mqttHost.c_str(), mqttPort);
   // Bound TCP connection setup separately from PubSubClient's CONNACK read timeout.
   wifiClient.setConnectionTimeout(2000);
   mqtt.setSocketTimeout(2);
   mqtt.setBufferSize(1024);  // discovery payloads are ~600 bytes
   mqtt.setCallback(onMqttMessage);
 
-  ArduinoOTA.setHostname(OTA_HOSTNAME);
-  if (strlen(OTA_PASSWORD) > 0) ArduinoOTA.setPassword(OTA_PASSWORD);
-  ArduinoOTA.begin();
+  if (otaPassword.length() >= 12) {
+    ArduinoOTA.setHostname(otaHostname.c_str());
+    ArduinoOTA.setPassword(otaPassword.c_str());
+    ArduinoOTA.begin();
+    otaStarted = true;
+  } else {
+    Serial.println(F("Arduino OTA disabled until a password is set in management UI"));
+  }
   startManagement();
-  if (adminPassword.length() < 12) startCaptivePortal();
+  if (adminPassword.length() < 12 || wifiSsid.length() == 0) startCaptivePortal();
 }
 
 void loop() {
@@ -674,7 +778,7 @@ void loop() {
     logWifiDiagnostics();
   }
 
-  ArduinoOTA.handle();
+  if (otaStarted) ArduinoOTA.handle();
   serviceRadio();
   serviceManagement();
   serviceNetwork();
