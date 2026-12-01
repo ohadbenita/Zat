@@ -11,9 +11,9 @@
 //   1: SF11/250k 1075 bps     5: SF7/500k   18229 bps
 //   2: SF11/500k 2148 bps     6: SF6/500k   37500 bps
 //   3: SF8/250k  6250 bps     7: SF5/500k   62500 bps
-// Level 3 sends a 59-byte reading in ~0.1 s; plenty of margin for 10-15 m.
+// Level 2 sends a 59-byte payload at 2148 bps (~0.22 s before LoRa framing).
 #ifndef LR22_LEVEL
-#define LR22_LEVEL          "3"
+#define LR22_LEVEL          "2"
 #endif
 // Channel, two hex digits: 850.15 MHz + channel x 1 MHz. 41 = 915.15 MHz (module default).
 // Use a frequency your local regulations allow for this kind of device.
