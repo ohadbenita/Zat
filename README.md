@@ -292,7 +292,7 @@ selected timing settings on the transmitter can also be changed from their prote
 build settings can be overridden with a build flag
 instead of editing `config.h`: `LR22_LEVEL`, `LR22_CHANNEL`, `LR22_POWER_DBM`,
 `NETWORK_ID` and `TEST_MODE` (transmitter only), for example `-DNETWORK_ID=0xA102`. The
-`LR22_*` values are C strings (`"3"`), so a flag must keep the quotes, e.g. `-DLR22_LEVEL=\"2\"`.
+`LR22_*` values are C strings (`"3"`), so a flag must keep the quotes, e.g. `-DLR22_LEVEL=\"3\"`.
 Each sketch is built separately, so pass the same pairing flags to both builds. Settings not
 listed under [Management settings](#management-settings) remain compile-time values.
 
@@ -300,7 +300,7 @@ listed under [Management settings](#management-settings) remain compile-time val
 
 | Define | Transmitter default | Receiver default | Description |
 |--------|---------------------|------------------|-------------|
-| `LR22_LEVEL` | `"2"` | `"2"` | Air-rate level 0–7 (table below). **Must match on both sides.** |
+| `LR22_LEVEL` | `"3"` | `"3"` | Air-rate level 0–7 (table below). **Must match on both sides.** |
 | `LR22_CHANNEL` | `"41"` | `"41"` | Channel as two hex digits: 850.15 MHz + channel × 1 MHz. `41` (hex) = 915.15 MHz, the module default. **Must match.** Use a frequency your local regulations allow. |
 | `LR22_POWER_DBM` | `"20"` | `"10"` | Transmit power, 0–22 dBm. It can differ per side; the receiver sends nothing. |
 | `NETWORK_ID` | `0xA101` | `0xA101` | 16-bit pair ID. Packets with another ID are ignored. **Must match.** |
@@ -315,9 +315,8 @@ Air-rate levels, from the DX-LR22 application guide (5.3.2):
 | 2 | SF11 / 500 kHz | 2148 bps | 6 | SF6 / 500 kHz | 37500 bps |
 | 3 | SF8 / 250 kHz | 6250 bps | 7 | SF5 / 500 kHz | 62500 bps |
 
-At level 2, the 59-byte payload alone takes about 0.22 s at 2,148 bps; LoRa framing adds to the
-actual airtime. This is roughly three times the payload time at level 3 and needs hardware
-validation for range and packet-loss improvement.
+At level 3, the 59-byte payload alone takes about 0.08 s at 6,250 bps; LoRa framing adds to the
+actual airtime. The paired transmitter and receiver must use the same level.
 
 Each board also applies these fixed LR22 settings at boot (`lr22_esp32.h`): `MODE0`
 (transparent), `SLEEP2` (always receiving), `SWITCH0` (M0/M1 ignored), `PACKET3` (230-byte
