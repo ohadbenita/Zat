@@ -208,10 +208,14 @@ TX seq=13 data
 
 # receiver
 WiFi connected, IP ...
+WiFi status=... RSSI=... dBm IP=... gateway=...
 MQTT connecting... ok
 MQTT discovery published
 RX seq=13 fields=0x3FFFF RSSI=-62 received=13 lost=0
 ```
+
+The receiver logs WiFi status, RSSI, IP and gateway on connection, after MQTT failures and
+every 30 seconds while connected.
 
 ## Configuration
 

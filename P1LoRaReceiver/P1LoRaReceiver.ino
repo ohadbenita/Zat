@@ -71,6 +71,7 @@ static bool linkOn = false;
 static bool discoveryDue = true;
 static uint32_t lastMqttAttemptMs = 0;
 static uint32_t lastAvailabilityMs = 0;
+static uint32_t lastWifiDiagMs = 0;
 // Availability topics are retained; republish them so HA recovers if the broker loses them
 static const uint32_t AVAILABILITY_REPUBLISH_MS = 30000;
 static uint32_t packets = 0;
@@ -169,6 +170,13 @@ static void onMqttMessage(char *t, byte *payload, unsigned int length) {
   }
 }
 
+static void logWifiDiagnostics() {
+  const String ip = WiFi.localIP().toString();
+  const String gateway = WiFi.gatewayIP().toString();
+  Serial.printf("WiFi status=%d RSSI=%d dBm IP=%s gateway=%s\n", (int)WiFi.status(),
+                WiFi.RSSI(), ip.c_str(), gateway.c_str());
+}
+
 static void serviceNetwork() {
   if (WiFi.status() != WL_CONNECTED) return;  // WiFi reconnects by itself
   if (!mqtt.connected()) {
@@ -185,6 +193,7 @@ static void serviceNetwork() {
     } else {
       Serial.print(F("failed, state "));
       Serial.println(mqtt.state());
+      logWifiDiagnostics();
       return;
     }
   }
@@ -343,9 +352,14 @@ void loop() {
     if (connected) {
       Serial.print(F("WiFi connected, IP "));
       Serial.println(WiFi.localIP());
+      logWifiDiagnostics();
     } else {
       Serial.println(F("WiFi disconnected"));
     }
+  }
+  if (connected && millis() - lastWifiDiagMs >= 30000) {
+    lastWifiDiagMs = millis();
+    logWifiDiagnostics();
   }
 
   ArduinoOTA.handle();
