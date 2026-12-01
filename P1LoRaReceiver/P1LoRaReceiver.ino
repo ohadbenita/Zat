@@ -21,6 +21,7 @@
 #include "lr22_esp32.h"
 #include "management_logic.h"
 #include "p1_packet.h"
+#include "receiver_logic.h"
 
 // ---------------------------------------------------------------------------
 // Entities
@@ -88,12 +89,7 @@ static LR22SerialPort lr22Port(Serial1, Serial);
 static LR22 lr22(lr22Port);
 // DRSSI on: the module appends one RSSI byte to every received packet
 static const LR22Setting LR22_SETTINGS[] = {LR22_COMMON_SETTINGS, {"DRSSI", "1", false}};
-static uint32_t lastPacketMs = 0;  // any valid packet
-static int lastRssiDbm = 0;
-static bool hasLastRssi = false;
-static uint32_t lastDataMs = 0;    // packet with meter data
-static bool meterOnline = false;
-static bool linkOn = false;
+static ReceiverState receiverState;
 static bool discoveryDue = true;
 static uint32_t lastMqttAttemptMs = 0;
 static uint32_t lastAvailabilityMs = 0;
@@ -222,8 +218,8 @@ static void publishDiscovery() {
            nodeId, stateTopic, deviceJson);
   mqtt.publish(cfgTopic, payload, true);
 
-  publish("meter", meterOnline ? "online" : "offline");
-  publish("link", linkOn ? "ON" : "OFF");
+  publish("meter", receiverState.meterOnline ? "online" : "offline");
+  publish("link", receiverState.linkOn ? "ON" : "OFF");
   publish("wifi", "online");
   publishUptime();
   Serial.println(F("MQTT discovery published"));
@@ -478,15 +474,15 @@ static void managementPage() {
   html += F("</strong></div><div class='metric'><span class='metric-label'>Packets lost</span><strong class='metric-value'>");
   html += String(lostPackets);
   html += F("</strong></div><div class='metric'><span class='metric-label'>Last LoRa RSSI</span><strong class='metric-value'>");
-  if (hasLastRssi) {
-    html += String(lastRssiDbm);
+  if (receiverState.hasLastRssi) {
+    html += String(receiverState.lastRssiDbm);
     html += F(" dBm");
   } else {
     html += F("—");
   }
   html += F("</strong></div></div><p class='hint'>Last packet: ");
-  if (lastPacketMs) {
-    html += String((uint32_t)(millis() - lastPacketMs) / 1000);
+  if (receiverState.lastPacketMs) {
+    html += String((uint32_t)(millis() - receiverState.lastPacketMs) / 1000);
     html += F(" s ago");
   } else {
     html += F("never");
@@ -623,6 +619,8 @@ static void checkNetworkWatchdogs() {
   }
 }
 
+static void publishReading(const P1Packet &packet);
+
 static void serviceNetwork() {
   if (WiFi.status() != WL_CONNECTED || mqttHost.length() == 0) return;  // Wi-Fi reconnects by itself
   if (!mqtt.connected()) {
@@ -652,13 +650,24 @@ static void serviceNetwork() {
   if (discoveryDue) {
     discoveryDue = false;
     publishDiscovery();
+    if (receiverState.meterOnline && receiverState.hasLatestReading) {
+      if (receiverState.hasLastRssi) {
+        char value[16];
+        snprintf(value, sizeof(value), "%d", receiverState.lastRssiDbm);
+        publish("rssi", value);
+      }
+      char crcErrors[16];
+      snprintf(crcErrors, sizeof(crcErrors), "%u", receiverState.lastCrcErrors);
+      publish("p1_crc_errors", crcErrors);
+      publishReading(receiverState.latestReading);
+    }
     lastAvailabilityMs = millis();
   } else if (millis() - lastAvailabilityMs >= AVAILABILITY_REPUBLISH_MS) {
     lastAvailabilityMs = millis();
     publish("bridge", "online");
     publish("wifi", "online");
-    publish("meter", meterOnline ? "online" : "offline");
-    publish("link", linkOn ? "ON" : "OFF");
+    publish("meter", receiverState.meterOnline ? "online" : "offline");
+    publish("link", receiverState.linkOn ? "ON" : "OFF");
     publishUptime();
   }
 }
@@ -699,9 +708,9 @@ static void handlePacket(const P1Packet &packet, int rssi) {
     if (gap > 1 && gap < 1000) lostPackets += gap - 1;  // larger jump = transmitter restarted
   }
   lastSeq = packet.seq;
-  lastPacketMs = millis();
-  hasLastRssi = rssi != 0;
-  if (hasLastRssi) lastRssiDbm = rssi;
+  const bool linkWasOn = receiverState.linkOn;
+  const bool meterWasOnline = receiverState.meterOnline;
+  receiverState.recordPacket(packet, rssi, millis());
 
   Serial.printf("RX seq=%u fields=0x%05lX RSSI=%d received=%lu lost=%lu\n", packet.seq,
                 (unsigned long)packet.reading.present, rssi, (unsigned long)packets,
@@ -715,16 +724,13 @@ static void handlePacket(const P1Packet &packet, int rssi) {
   }
   snprintf(value, sizeof(value), "%u", packet.crcErrors);
   publish("p1_crc_errors", value);
-  if (!linkOn) {
-    linkOn = true;
+  if (!linkWasOn) {
     publish("link", "ON");
   }
 
   if (packet.reading.present == 0) return;  // status packet: transmitter alive, no P1 data
-  lastDataMs = lastPacketMs;
   publishReading(packet);
-  if (!meterOnline) {
-    meterOnline = true;
+  if (!meterWasOnline) {
     publish("meter", "online");
   }
 }
@@ -755,13 +761,13 @@ static void serviceRadio() {
 
 static void checkTimeouts() {
   const uint32_t now = millis();
-  if (meterOnline && now - lastDataMs > METER_TIMEOUT_MS) {
-    meterOnline = false;
+  if (receiverState.meterOnline && now - receiverState.lastDataMs > METER_TIMEOUT_MS) {
+    receiverState.meterOnline = false;
     Serial.println(F("No meter data: entities unavailable"));
     if (mqtt.connected()) publish("meter", "offline");
   }
-  if (linkOn && now - lastPacketMs > LINK_TIMEOUT_MS) {
-    linkOn = false;
+  if (receiverState.linkOn && now - receiverState.lastPacketMs > LINK_TIMEOUT_MS) {
+    receiverState.linkOn = false;
     Serial.println(F("LoRa link lost"));
     if (mqtt.connected()) publish("link", "OFF");
   }
@@ -854,8 +860,8 @@ void loop() {
   if (otaStarted) ArduinoOTA.handle();
   serviceRadio();
   serviceManagement();
-  serviceNetwork();
   checkTimeouts();
+  serviceNetwork();
   checkNetworkWatchdogs();
   delay(2);
 }
