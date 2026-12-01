@@ -101,8 +101,10 @@ static uint32_t portalIdleSinceMs = 0;
 static uint32_t setupButtonSinceMs = 0;
 static uint16_t wifiRebootMinutes = 5;
 static uint16_t mqttRebootMinutes = 5;
+static uint16_t mqttSensorGraceSeconds = 120;
 static bool wifiDownTracking = false;
 static bool mqttDownTracking = false;
+static bool retainedSensorStatesCleared = false;
 static bool portalActive = false;
 static bool managementStarted = false;
 static bool otaStarted = false;
@@ -124,14 +126,36 @@ static void topic(char *out, size_t size, const char *suffix) {
 static void publish(const char *suffix, const char *payload) {
   char t[64];
   topic(t, sizeof(t), suffix);
-  mqtt.publish(t, payload, true);  // retained: HA gets the last values after a restart
+  mqtt.publish(t, payload, true);  // retained availability state
+}
+
+static void publishSensorState(const char *suffix, const char *payload) {
+  char t[64];
+  topic(t, sizeof(t), suffix);
+  mqtt.publish(t, payload, false);  // HA restores sensor history; expire_after needs live updates
+}
+
+static void clearRetainedSensorStatesIfReady() {
+  if (retainedSensorStatesCleared || !receiverState.hasLatestReading || !mqtt.connected()) return;
+  for (const Entity &e : ENTITIES) {
+    char t[64];
+    topic(t, sizeof(t), e.key);
+    if (!mqtt.publish(t, "", true)) return;
+  }
+  char t[64];
+  topic(t, sizeof(t), "link");
+  if (!mqtt.publish(t, "", true)) return;
+  topic(t, sizeof(t), "wifi");
+  if (!mqtt.publish(t, "", true)) return;
+  settings.putBool("ha_migrated", true);
+  retainedSensorStatesCleared = true;
 }
 
 static void publishUptime() {
   char seconds[24];
   snprintf(seconds, sizeof(seconds), "%llu",
            (unsigned long long)(esp_timer_get_time() / 1000000ULL));
-  publish("uptime", seconds);
+  publishSensorState("uptime", seconds);
 }
 
 // value / 10^decimals as text, without float rounding ("12345.678")
@@ -153,8 +177,7 @@ static void formatFixed(char *out, size_t size, uint32_t value, uint8_t decimals
 }
 
 static void publishDiscovery() {
-  char availBridge[64], availMeter[64];
-  topic(availBridge, sizeof(availBridge), "bridge");
+  char availMeter[64];
   topic(availMeter, sizeof(availMeter), "meter");
 
   static char payload[900];
@@ -179,14 +202,9 @@ static void publishDiscovery() {
       n += snprintf(payload + n, sizeof(payload) - n, ",\"stat_cla\":\"%s\"", e.stateClass);
     if (e.field == F_TARIFF) n += snprintf(payload + n, sizeof(payload) - n, ",\"ic\":\"mdi:cash-clock\"");
     n += snprintf(payload + n, sizeof(payload) - n, ",\"sug_dsp_prc\":%u", e.displayDecimals);
-    if (e.diagnostic) {
-      n += snprintf(payload + n, sizeof(payload) - n,
-                    ",\"ent_cat\":\"diagnostic\",\"avty_t\":\"%s\"", availBridge);
-    } else {
-      n += snprintf(payload + n, sizeof(payload) - n,
-                    ",\"avty\":[{\"t\":\"%s\"},{\"t\":\"%s\"}],\"avty_mode\":\"all\"", availBridge,
-                    availMeter);
-    }
+    if (e.diagnostic) n += snprintf(payload + n, sizeof(payload) - n, ",\"ent_cat\":\"diagnostic\"");
+    else n += snprintf(payload + n, sizeof(payload) - n, ",\"avty_t\":\"%s\"", availMeter);
+    n += snprintf(payload + n, sizeof(payload) - n, ",\"expire_after\":%u", mqttSensorGraceSeconds);
     snprintf(payload + n, sizeof(payload) - n, ",%s}", deviceJson);
     mqtt.publish(cfgTopic, payload, true);
   }
@@ -196,8 +214,8 @@ static void publishDiscovery() {
   snprintf(cfgTopic, sizeof(cfgTopic), HA_DISCOVERY_PREFIX "/binary_sensor/%s/link/config", nodeId);
   snprintf(payload, sizeof(payload),
            "{\"name\":\"LoRa link\",\"uniq_id\":\"%s_link\",\"stat_t\":\"%s\",\"dev_cla\":"
-           "\"connectivity\",\"ent_cat\":\"diagnostic\",\"avty_t\":\"%s\",%s}",
-           nodeId, stateTopic, availBridge, deviceJson);
+           "\"connectivity\",\"ent_cat\":\"diagnostic\",\"expire_after\":%u,%s}",
+           nodeId, stateTopic, mqttSensorGraceSeconds, deviceJson);
   mqtt.publish(cfgTopic, payload, true);
 
   topic(stateTopic, sizeof(stateTopic), "wifi");
@@ -205,8 +223,8 @@ static void publishDiscovery() {
   snprintf(payload, sizeof(payload),
            "{\"name\":\"Wi-Fi link\",\"uniq_id\":\"%s_wifi_link\",\"stat_t\":\"%s\","
            "\"dev_cla\":\"connectivity\",\"ent_cat\":\"diagnostic\",\"pl_on\":\"online\","
-           "\"pl_off\":\"offline\",\"avty_t\":\"%s\",%s}",
-           nodeId, stateTopic, availBridge, deviceJson);
+           "\"pl_off\":\"offline\",\"expire_after\":%u,%s}",
+           nodeId, stateTopic, mqttSensorGraceSeconds, deviceJson);
   mqtt.publish(cfgTopic, payload, true);
 
   topic(stateTopic, sizeof(stateTopic), "bridge");
@@ -214,13 +232,13 @@ static void publishDiscovery() {
   snprintf(payload, sizeof(payload),
            "{\"name\":\"MQTT link\",\"uniq_id\":\"%s_mqtt_link\",\"stat_t\":\"%s\","
            "\"dev_cla\":\"connectivity\",\"ent_cat\":\"diagnostic\",\"pl_on\":\"online\","
-           "\"pl_off\":\"offline\",%s}",
-           nodeId, stateTopic, deviceJson);
+           "\"pl_off\":\"offline\",\"expire_after\":%u,%s}",
+           nodeId, stateTopic, mqttSensorGraceSeconds, deviceJson);
   mqtt.publish(cfgTopic, payload, true);
 
   publish("meter", receiverState.meterOnline ? "online" : "offline");
-  publish("link", receiverState.linkOn ? "ON" : "OFF");
-  publish("wifi", "online");
+  publishSensorState("link", receiverState.linkOn ? "ON" : "OFF");
+  publishSensorState("wifi", "online");
   publishUptime();
   Serial.println(F("MQTT discovery published"));
 }
@@ -495,7 +513,9 @@ static void managementPage() {
   html += String(wifiRebootMinutes);
   html += F("'><small>Minutes before restart; 0 disables this timer.</small></label><label class='field'>MQTT outage<input type='number' name='mqtt' min='0' max='120' value='");
   html += String(mqttRebootMinutes);
-  html += F("'><small>Minutes before restart; 0 disables this timer.</small></label><button>Save settings</button></form></section><p class='hint'>If the receiver is offline, hold BOOT for 2 seconds to open the setup portal.</p></main></body></html>");
+  html += F("'><small>Minutes before restart; 0 disables this timer.</small></label><label class='field'>MQTT sensor grace period<input type='number' name='grace' min='10' max='600' value='");
+  html += String(mqttSensorGraceSeconds);
+  html += F("'><small>Keep Home Assistant values through short MQTT gaps; stale values expire after this many seconds (10–600).</small></label><button>Save settings</button></form></section><p class='hint'>If the receiver is offline, hold BOOT for 2 seconds to open the setup portal.</p></main></body></html>");
   management.sendHeader("Cache-Control", "no-store");
   management.sendHeader("X-Content-Type-Options", "nosniff");
   management.sendHeader("Referrer-Policy", "no-referrer");
@@ -508,16 +528,21 @@ static void saveManagementSettings() {
     management.send(403, "text/plain", "Refresh the management page and retry.");
     return;
   }
-  uint16_t wifiMinutes, mqttMinutes;
+  uint16_t wifiMinutes, mqttMinutes, graceSeconds;
   if (!parseTimeoutMinutes(management.arg("wifi").c_str(), wifiMinutes) ||
-      !parseTimeoutMinutes(management.arg("mqtt").c_str(), mqttMinutes)) {
-    management.send(400, "text/plain", "Timeouts must be whole minutes from 0 to 120.");
+      !parseTimeoutMinutes(management.arg("mqtt").c_str(), mqttMinutes) ||
+      !parseSensorGraceSeconds(management.arg("grace").c_str(), graceSeconds)) {
+    management.send(400, "text/plain", "Reboot timers must be 0–120 minutes; MQTT sensor grace must be 10–600 seconds.");
     return;
   }
+  const bool graceChanged = mqttSensorGraceSeconds != graceSeconds;
   wifiRebootMinutes = wifiMinutes;
   mqttRebootMinutes = mqttMinutes;
+  mqttSensorGraceSeconds = graceSeconds;
   settings.putUShort("wifi_reboot", wifiMinutes);
   settings.putUShort("mqtt_reboot", mqttMinutes);
+  settings.putUShort("mqtt_grace", graceSeconds);
+  if (graceChanged) discoveryDue = true;
   management.sendHeader("Location", "/", true);
   management.send(303, "text/plain", "Saved.");
 }
@@ -635,8 +660,9 @@ static void serviceNetwork() {
                                               0, true, "offline");
     if (connected) {
       Serial.println(F("ok"));
+      clearRetainedSensorStatesIfReady();
       publish("bridge", "online");
-      publish("wifi", "online");
+      publishSensorState("wifi", "online");
       mqtt.subscribe(HA_DISCOVERY_PREFIX "/status");
       discoveryDue = true;
     } else {
@@ -654,20 +680,20 @@ static void serviceNetwork() {
       if (receiverState.hasLastRssi) {
         char value[16];
         snprintf(value, sizeof(value), "%d", receiverState.lastRssiDbm);
-        publish("rssi", value);
+        publishSensorState("rssi", value);
       }
       char crcErrors[16];
       snprintf(crcErrors, sizeof(crcErrors), "%u", receiverState.lastCrcErrors);
-      publish("p1_crc_errors", crcErrors);
+      publishSensorState("p1_crc_errors", crcErrors);
       publishReading(receiverState.latestReading);
     }
     lastAvailabilityMs = millis();
   } else if (millis() - lastAvailabilityMs >= AVAILABILITY_REPUBLISH_MS) {
     lastAvailabilityMs = millis();
     publish("bridge", "online");
-    publish("wifi", "online");
+    publishSensorState("wifi", "online");
     publish("meter", receiverState.meterOnline ? "online" : "offline");
-    publish("link", receiverState.linkOn ? "ON" : "OFF");
+    publishSensorState("link", receiverState.linkOn ? "ON" : "OFF");
     publishUptime();
   }
 }
@@ -682,17 +708,17 @@ static void publishReading(const P1Packet &packet) {
   for (const Entity &e : ENTITIES) {
     if (e.field < 0 || !r.has(e.field)) continue;
     formatFixed(value, sizeof(value), r.value[e.field], P1_FIELDS[e.field].decimals);
-    publish(e.key, value);
+    publishSensorState(e.key, value);
   }
   if (r.has(F_ENERGY_T1) && r.has(F_ENERGY_T2) && r.has(F_ENERGY_T3)) {
     formatFixed(value, sizeof(value),
                 r.value[F_ENERGY_T1] + r.value[F_ENERGY_T2] + r.value[F_ENERGY_T3], 3);
-    publish("energy_total", value);
+    publishSensorState("energy_total", value);
   }
   if (r.has(F_EXPORT_T1) && r.has(F_EXPORT_T2) && r.has(F_EXPORT_T3)) {
     formatFixed(value, sizeof(value),
                 r.value[F_EXPORT_T1] + r.value[F_EXPORT_T2] + r.value[F_EXPORT_T3], 3);
-    publish("export_total", value);
+    publishSensorState("export_total", value);
   }
 }
 
@@ -716,16 +742,17 @@ static void handlePacket(const P1Packet &packet, int rssi) {
                 (unsigned long)packet.reading.present, rssi, (unsigned long)packets,
                 (unsigned long)lostPackets);
   if (!mqtt.connected()) return;
+  clearRetainedSensorStatesIfReady();
 
   char value[16];
   if (rssi != 0) {
     snprintf(value, sizeof(value), "%d", rssi);
-    publish("rssi", value);
+    publishSensorState("rssi", value);
   }
   snprintf(value, sizeof(value), "%u", packet.crcErrors);
-  publish("p1_crc_errors", value);
+  publishSensorState("p1_crc_errors", value);
   if (!linkWasOn) {
-    publish("link", "ON");
+    publishSensorState("link", "ON");
   }
 
   if (packet.reading.present == 0) return;  // status packet: transmitter alive, no P1 data
@@ -769,7 +796,7 @@ static void checkTimeouts() {
   if (receiverState.linkOn && now - receiverState.lastPacketMs > LINK_TIMEOUT_MS) {
     receiverState.linkOn = false;
     Serial.println(F("LoRa link lost"));
-    if (mqtt.connected()) publish("link", "OFF");
+    if (mqtt.connected()) publishSensorState("link", "OFF");
   }
 }
 
@@ -792,8 +819,11 @@ void setup() {
   if (mqttPort == 0) mqttPort = 1883;
   wifiRebootMinutes = settings.getUShort("wifi_reboot", 5);
   mqttRebootMinutes = settings.getUShort("mqtt_reboot", 5);
+  mqttSensorGraceSeconds = settings.getUShort("mqtt_grace", 120);
+  retainedSensorStatesCleared = settings.getBool("ha_migrated", false);
   if (wifiRebootMinutes > 120) wifiRebootMinutes = 5;
   if (mqttRebootMinutes > 120) mqttRebootMinutes = 5;
+  if (mqttSensorGraceSeconds < 10 || mqttSensorGraceSeconds > 600) mqttSensorGraceSeconds = 120;
   snprintf(base, sizeof(base), MQTT_BASE_TOPIC "/%04x", NETWORK_ID);
   snprintf(nodeId, sizeof(nodeId), MQTT_BASE_TOPIC "_%04x", NETWORK_ID);
   Serial.printf("\nLoRa P1 receiver (DX-LR22), network 0x%04X, topics %s/...\n", NETWORK_ID,
@@ -843,7 +873,7 @@ void loop() {
       logWifiDiagnostics();
     } else {
       Serial.println(F("WiFi disconnected"));
-      if (mqtt.connected()) publish("wifi", "offline");
+      if (mqtt.connected()) publishSensorState("wifi", "offline");
     }
   }
   if (connected) {

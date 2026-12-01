@@ -18,6 +18,15 @@ int main() {
   assert(!parseTimeoutMinutes("-1", minutes));
   assert(!parseTimeoutMinutes("", minutes));
 
+  assert(parseSensorGraceSeconds("10", minutes) && minutes == 10);
+  assert(parseSensorGraceSeconds("120", minutes) && minutes == 120);
+  assert(parseSensorGraceSeconds("600", minutes) && minutes == 600);
+  assert(!parseSensorGraceSeconds("9", minutes));
+  assert(!parseSensorGraceSeconds("601", minutes));
+  assert(!parseSensorGraceSeconds("655360000000000000000", minutes));
+  assert(!parseSensorGraceSeconds("-1", minutes));
+  assert(!parseSensorGraceSeconds("", minutes));
+
   assert(parseMqttPort("1883", minutes) && minutes == 1883);
   assert(parseMqttPort("65535", minutes) && minutes == 65535);
   assert(!parseMqttPort("0", minutes));

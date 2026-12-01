@@ -242,6 +242,9 @@ imported; enter those values in this page.
   the age of the last packet. RSSI is shown as `—` until a packet with an RSSI reading arrives.
 - **Connection recovery** sets separate Wi-Fi and MQTT outage timers. Each defaults to 5 minutes;
   use 0 to disable it or choose 1–120 minutes. The MQTT timer counts only while Wi-Fi is up.
+  The MQTT sensor grace period defaults to 120 seconds and accepts 10–600 seconds. Home Assistant
+  keeps the last sensor values during a brief broker gap and marks them unavailable only after
+  this period without a new value.
   Reboot countdowns pause during first-time setup and while a device is connected to the setup AP.
 - **Device configuration** edits Wi-Fi, MQTT host/port/credentials, OTA hostname/password, and the
   management password. Only changed fields are saved. Password fields are blank and preserve
@@ -376,8 +379,9 @@ status packets while the meter is silent.
 ### Topics
 
 With the defaults (`NETWORK_ID 0xA101`) the base topic is `p1lora/a101`, and the MQTT client
-ID and discovery node ID are `p1lora_a101`. All states are published **retained**, so Home
-Assistant gets the last values after a restart.
+ID and discovery node ID are `p1lora_a101`. Discovery and availability messages are retained.
+Home Assistant restores sensor values; live sensor state messages are not retained and expire
+after the configured MQTT sensor grace period.
 
 | Topic | Payload | Meaning |
 |-------|---------|---------|
@@ -413,15 +417,16 @@ to `homeassistant/status` and publishes discovery again when Home Assistant repo
 | `mqtt_link` | MQTT link *(diagnostic, binary sensor)* | — | connectivity | — |
 | `uptime` | Uptime *(diagnostic)* | s | duration | — |
 
-The meter entities are available only while both `bridge` and `meter` are `online`. The `Wi-Fi`
-entity depends on `bridge` and reports Wi-Fi state while MQTT is available; if MQTT disconnects,
-Home Assistant marks it unavailable because the receiver can no longer report over MQTT. The
-`MQTT` entity reflects the `bridge` Last Will. Other diagnostic entities depend only on `bridge`,
-so you can still see RSSI and link state when the meter is silent. `Energy Total` and
-`Export Total` are only published when all three tariff values are present.
+The meter entities depend on `meter` availability and the MQTT sensor grace period. They keep
+their last value through a short MQTT disconnect instead of following the receiver's immediate
+Last Will. If there is no new sensor state within the configured grace period, Home Assistant
+marks the state unavailable. A genuine LoRa meter timeout still publishes `meter=offline` while
+MQTT is connected. The Wi-Fi and LoRa diagnostic entities use the same expiry period. The `MQTT`
+entity reflects the `bridge` Last Will and changes to off as soon as the broker receives it.
+`Energy Total` and `Export Total` are only published when all three tariff values are present.
 The receiver keeps tracking LoRa packets while MQTT is disconnected and republishes the latest
-reading after reconnect. HA can still mark entities unavailable during a broker outage because
-the receiver cannot publish until the MQTT connection returns.
+reading after reconnect. During a broker outage, sensor values remain available for the configured
+grace period; after that, Home Assistant marks them unavailable until new values arrive.
 The uptime sensor reports seconds since boot and is refreshed every 30 seconds; the management
 page formats the same value as days, hours, minutes, and seconds.
 

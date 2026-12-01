@@ -43,6 +43,20 @@ static inline bool parseTimeoutMinutes(const char *text, uint16_t &minutes) {
   return true;
 }
 
+static inline bool parseSensorGraceSeconds(const char *text, uint16_t &seconds) {
+  if (!text || !*text) return false;
+  uint16_t parsed = 0;
+  for (const char *p = text; *p; p++) {
+    if (*p < '0' || *p > '9') return false;
+    const uint8_t digit = (uint8_t)(*p - '0');
+    if (parsed > (600 - digit) / 10) return false;
+    parsed = (uint16_t)(parsed * 10 + digit);
+  }
+  if (parsed < 10) return false;
+  seconds = parsed;
+  return true;
+}
+
 static inline bool parseMqttPort(const char *text, uint16_t &port) {
   if (!text || !*text) return false;
   uint32_t parsed = 0;
