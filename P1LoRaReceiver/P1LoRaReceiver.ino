@@ -61,7 +61,7 @@ static const Entity ENTITIES[] = {
     {"rssi", "LoRa RSSI", -1, "dBm", "signal_strength", "measurement", 0, true},
     {"wifi_rssi", "Wi-Fi RSSI", -1, "dBm", "signal_strength", "measurement", 0, true},
     {"p1_crc_errors", "P1 CRC errors", -1, nullptr, nullptr, "total_increasing", 0, true},
-    {"uptime", "Uptime", -1, "s", "duration", nullptr, 0, true},
+    {"uptime", "Uptime", -1, "s", "duration", "measurement", 0, true},
 };
 
 // ---------------------------------------------------------------------------
